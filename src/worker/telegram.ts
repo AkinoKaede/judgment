@@ -158,8 +158,7 @@ export async function groupAllowed(env: Env, chat: number) {
 }
 
 export async function requireAdmin(env: Env, chat: number, user: number) {
-  if (!listed(env.ADMIN_IDS, user) || !(await groupAllowed(env, chat)))
-    throw new Failure(403);
+  if (!(await groupAllowed(env, chat))) throw new Failure(403);
   const m = await member(env, chat, user);
   if (
     m.status !== "creator" &&

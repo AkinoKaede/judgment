@@ -1,4 +1,4 @@
-import { defaultThreshold, defaultRules } from "../shared.ts";
+import { defaultRules } from "../shared.ts";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, exists, lt, lte, ne, or } from "drizzle-orm";
 import {
@@ -90,7 +90,6 @@ export async function membershipChanged(
     ai: +allowed,
     rules: defaultRules(),
     version: revision,
-    threshold: defaultThreshold,
     observe: 0,
   };
   const record = db

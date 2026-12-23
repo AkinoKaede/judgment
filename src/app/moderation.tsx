@@ -12,13 +12,23 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { Desk, Locale } from "../shared";
+import type { Desk, Locale, ReviewAction } from "../shared";
 import { api, failure, preview } from "./api";
 import { Controls } from "./controls";
 import { translator, type Label } from "./copy";
 import { Report } from "./report";
 
-export type Action = "open" | "allowed" | "deleted" | "settings";
+export type Action = "open" | ReviewAction | "settings";
+const notices = {
+  settings: "saved",
+  allowed: "allowed",
+  delete: "deleted",
+  delete_all: "purged",
+  delete_and_mute_1h: "deleted",
+  delete_and_mute_24h: "deleted",
+  delete_all_and_eject: "removed",
+  delete_all_and_ban: "banned",
+} as const satisfies Record<Exclude<Action, "open">, Label>;
 const tabs = { queue: Inbox, history: History, settings: Settings2 };
 
 async function request(action: Action, payload: object = {}): Promise<Desk> {
@@ -71,7 +81,7 @@ export function Moderation({ language }: { language: Locale }) {
       setData(next);
       if (next.unconfirmed) setError("unconfirmed");
       else if (action !== "open") {
-        setNotice(action === "settings" ? "saved" : action);
+        setNotice(next.emptyPurge ? "emptyPurge" : notices[action]);
         timer.current = window.setTimeout(() => setNotice(undefined), 2500);
       }
     } catch (reason) {
@@ -187,13 +197,12 @@ export function Moderation({ language }: { language: Locale }) {
                   item={item}
                   language={language}
                   observing={observing}
-                  supergroup={!!branch.supergroup}
-                  onDecide={(action, sanction) =>
+                  canSanction={!!branch.supergroup && data.canRestrict}
+                  onDecide={(action) =>
                     void update(action, {
                       message: item.message,
                       revision: item.revision,
                       version: branch.version,
-                      sanction,
                     })
                   }
                 />
@@ -217,12 +226,11 @@ export function Moderation({ language }: { language: Locale }) {
             key={branch.version}
             data={data}
             language={language}
-            onSave={({ ai, observe, rules, threshold, version }) =>
+            onSave={({ ai, observe, rules, version }) =>
               void update("settings", {
                 ai: !!ai,
                 observe: !!observe,
                 rules,
-                threshold,
                 version,
               })
             }

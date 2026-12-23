@@ -1,0 +1,1 @@
+ALTER TABLE `posts` ADD `purged` integer DEFAULT 0 NOT NULL;

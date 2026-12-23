@@ -22,11 +22,10 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import {
-  isSanction,
   sanctions,
   type Incident,
   type Locale,
-  type Sanction,
+  type ReviewAction,
 } from "../shared";
 import { preview, telegram } from "./api";
 import { translator, type Copy, type Label } from "./copy";
@@ -38,13 +37,15 @@ const avatars = [
   "bg-orange-500/15 text-orange-800 dark:text-orange-300",
 ];
 
-type Choice = "deleteOnly" | Sanction;
+type Choice = Exclude<ReviewAction, "allowed">;
+type Decide = (action: ReviewAction) => void;
 const consequences: Record<Choice, Label> = {
-  deleteOnly: "deleteInfo",
-  mute1h: "muteInfo",
-  mute24h: "muteInfo",
-  eject: "ejectInfo",
-  ban: "banInfo",
+  delete: "deleteInfo",
+  delete_all: "purgeInfo",
+  delete_and_mute_1h: "muteInfo",
+  delete_and_mute_24h: "muteInfo",
+  delete_all_and_eject: "ejectInfo",
+  delete_all_and_ban: "banInfo",
 };
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -60,13 +61,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 function Details({ item, language }: { item: Incident; language: Locale }) {
   const t = translator(language);
-  const { activity, profile, recommendation, risk } = item;
-  const percent = (probability: number) =>
-    probability.toLocaleString(language, {
-      style: "percent",
-      maximumFractionDigits: 1,
-      roundingMode: "floor",
-    });
+  const { activity, profile, recommendation } = item;
   const considered = recommendation && [
     ...(recommendation.context ? [t("context")] : []),
     ...(recommendation.avatar ? [t("avatar")] : []),
@@ -110,11 +105,8 @@ function Details({ item, language }: { item: Incident; language: Locale }) {
           {!!profile.credit && ` (−${profile.credit})`}
         </Row>
         {!!profile.repeat && <Row label={t("repeat")}>+{profile.repeat}</Row>}
-        {risk !== null && <Row label={t("model")}>{percent(risk)}</Row>}
         {recommendation && (
-          <Row label={t("suggested")}>
-            {t(recommendation.choice)} ({percent(recommendation.probability)})
-          </Row>
+          <Row label={t("suggested")}>{t(recommendation.choice)}</Row>
         )}
         {!!considered?.length && (
           <Row label={t("considered")}>
@@ -132,39 +124,42 @@ function Details({ item, language }: { item: Incident; language: Locale }) {
 
 function DeleteDialog({
   author,
+  pending,
   t,
   canSanction,
   onConfirm,
 }: {
   author: string;
+  pending: boolean;
   t: Copy;
   canSanction: boolean;
-  onConfirm: (sanction?: Sanction) => void;
+  onConfirm: Decide;
 }) {
-  const [choice, setChoice] = useState<Choice>("deleteOnly");
+  const initial = pending ? "delete" : "delete_all";
+  const [choice, setChoice] = useState<Choice>(initial);
   return (
     <AlertDialog
       onOpenChange={(open) => {
-        if (open) setChoice("deleteOnly");
+        if (open) setChoice(initial);
       }}
     >
       <AlertDialogTrigger asChild>
         <Button className="action-label h-11 rounded-full bg-red-500/10 px-4! text-red-700 hover:bg-red-500/20 max-[460px]:grow dark:text-red-300">
           <Trash2 />
-          {t("remove")}
+          {t(pending ? "delete" : "delete_all")}
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {t(choice === "deleteOnly" ? "deleteTitle" : choice)}
+            {t(choice === "delete" ? "deleteTitle" : choice)}
           </AlertDialogTitle>
           <AlertDialogDescription className="wrap-anywhere">
             <bdi className="block font-medium text-foreground">{author}</bdi>
             {t(consequences[choice])}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {canSanction && (
+        {pending && (
           <Select
             value={choice}
             onValueChange={(value) => setChoice(value as Choice)}
@@ -176,9 +171,15 @@ function DeleteDialog({
               <SelectValue />
             </SelectTrigger>
             <SelectContent position="popper">
-              {(["deleteOnly", ...sanctions] as const).map((option) => (
+              {(
+                [
+                  "delete",
+                  "delete_all",
+                  ...(canSanction ? sanctions : []),
+                ] as const
+              ).map((option) => (
                 <SelectItem key={option} value={option}>
-                  {t(option)}
+                  {t(option === "delete" ? "deleteOnly" : option)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -188,9 +189,9 @@ function DeleteDialog({
           <AlertDialogCancel>{t("cancel")}</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
-            onClick={() => onConfirm(isSanction(choice) ? choice : undefined)}
+            onClick={() => onConfirm(choice)}
           >
-            {t(choice === "deleteOnly" ? "remove" : choice)}
+            {t(choice)}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -208,31 +209,36 @@ function outcome(item: Incident, t: Copy, language: Locale) {
     });
     return `${t("muted")} ${until}`;
   }
-  return t(item.sanction === "ban" ? "banned" : "removed");
+  return t(item.sanction === "delete_all_and_ban" ? "banned" : "removed");
 }
 
 export function Report({
   item,
   language,
   observing,
-  supergroup,
+  canSanction,
   onDecide,
 }: {
   item: Incident;
   language: Locale;
   observing: boolean;
-  supergroup: boolean;
-  onDecide: (action: "allowed" | "deleted", sanction?: Sanction) => void;
+  canSanction: boolean;
+  onDecide: Decide;
 }) {
   const t = translator(language);
   const created = new Date(item.created * 1000);
   const chat = String(item.chat);
   const link =
-    chat.startsWith("-100") && item.status !== "deleted" && !preview
+    chat.startsWith("-100") &&
+    item.status !== "deleted" &&
+    item.status !== "purged" &&
+    !preview
       ? `https://t.me/c/${chat.slice(4)}/${item.message}`
       : null;
   const pending = item.status === "pending";
-  const actionable = pending && !observing;
+  const actionable =
+    !observing &&
+    !(item.sanction === "delete_all_and_ban" && item.removal === 1);
   const memberOutcome = outcome(item, t, language);
   return (
     <article className="rounded-[20px] bg-card p-4 sm:px-5">
@@ -267,7 +273,7 @@ export function Report({
           className={cn(
             "max-w-[42%] rounded-md px-2 py-1 whitespace-normal",
             pending && "bg-amber-500/10 text-amber-800 dark:text-amber-300",
-            item.status === "deleted" &&
+            (item.status === "deleted" || item.status === "purged") &&
               "bg-red-500/10 text-red-700 dark:text-red-300",
           )}
         >
@@ -293,18 +299,21 @@ export function Report({
           )}
           {actionable && (
             <>
-              <Button
-                className="action-label h-11 rounded-full bg-blue-500/10 px-4! text-primary hover:bg-blue-500/20 max-[460px]:grow"
-                onClick={() => onDecide("allowed")}
-              >
-                <Check />
-                {t("allow")}
-              </Button>
+              {pending && (
+                <Button
+                  className="action-label h-11 rounded-full bg-blue-500/10 px-4! text-primary hover:bg-blue-500/20 max-[460px]:grow"
+                  onClick={() => onDecide("allowed")}
+                >
+                  <Check />
+                  {t("allow")}
+                </Button>
+              )}
               <DeleteDialog
                 author={item.author}
                 t={t}
-                canSanction={supergroup && !item.removal}
-                onConfirm={(sanction) => onDecide("deleted", sanction)}
+                pending={pending}
+                canSanction={canSanction && !item.removal}
+                onConfirm={onDecide}
               />
             </>
           )}

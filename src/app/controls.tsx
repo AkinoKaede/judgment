@@ -1,6 +1,5 @@
 import { useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import {
   Select,
@@ -15,7 +14,6 @@ import {
   categories,
   dailyLimit,
   isSanction,
-  validThreshold,
   type Branch,
   type Desk,
   type Locale,
@@ -43,19 +41,15 @@ export function Controls({
   const t = translator(language);
   const id = useId();
   const [branch, setBranch] = useState(data.branch);
-  const [threshold, setThreshold] = useState(String(data.branch.threshold));
-  const value = Number(threshold.replace(",", "."));
-  const valid = validThreshold(value) && /^\d{1,3}([.,]\d)?$/.test(threshold);
+  const readOnly = !!branch.supergroup && !data.canRestrict;
   const dirty =
     branch.observe !== data.branch.observe ||
     branch.ai !== data.branch.ai ||
-    value !== data.branch.threshold ||
-    !valid ||
     categories.some((key) => branch.rules[key] !== data.branch.rules[key]);
   // Keep the edited field visible when the save bar appears over the page.
   useEffect(() => {
     if (dirty) document.activeElement?.scrollIntoView({ block: "nearest" });
-  }, [dirty, valid]);
+  }, [dirty]);
   const chosen = Object.values(branch.rules);
   const usage = Math.min(1, data.spent / dailyLimit);
   return (
@@ -63,9 +57,10 @@ export function Controls({
       className="space-y-6"
       onSubmit={(event) => {
         event.preventDefault();
-        if (valid && dirty) onSave({ ...branch, threshold: value });
+        if (!readOnly && dirty) onSave(branch);
       }}
     >
+      {readOnly && <p className={`px-4 ${footnote}`}>{t("readOnly")}</p>}
       <fieldset aria-describedby={`${id}-mode`}>
         <legend className={`mb-2 px-4 ${heading}`}>{t("mode")}</legend>
         <div className="grid h-11 grid-cols-2 rounded-xl bg-muted p-1">
@@ -75,6 +70,7 @@ export function Controls({
               className="relative grid cursor-pointer place-items-center rounded-lg before:absolute before:-inset-y-1 before:inset-x-0 text-sm font-medium text-muted-foreground transition-colors has-checked:bg-card has-checked:text-foreground has-checked:shadow-sm has-focus-visible:ring-[3px] has-focus-visible:ring-ring dark:has-checked:bg-segment"
             >
               <input
+                disabled={readOnly}
                 type="radio"
                 name="mode"
                 className="sr-only"
@@ -102,6 +98,7 @@ export function Controls({
             >
               <span>{t(ruleLabels[key])}</span>
               <Select
+                disabled={readOnly}
                 value={branch.rules[key]}
                 onValueChange={(choice) =>
                   setBranch({
@@ -136,7 +133,7 @@ export function Controls({
           {!!branch.supergroup && chosen.includes("adaptive") && (
             <p>{t("adaptiveInfo")}</p>
           )}
-          {chosen.includes("ban") && (
+          {chosen.includes("delete_all_and_ban") && (
             <p className="text-red-700 dark:text-red-300">{t("banInfo")}</p>
           )}
         </div>
@@ -151,6 +148,7 @@ export function Controls({
               <span className={`mt-0.5 block ${footnote}`}>{t("details")}</span>
             </span>
             <Switch
+              disabled={readOnly}
               checked={!!branch.ai}
               aria-label={t("aiSwitch")}
               onCheckedChange={(next) =>
@@ -158,34 +156,6 @@ export function Controls({
               }
             />
           </label>
-          <div className="py-3">
-            <div className="flex items-center justify-between gap-4">
-              <label htmlFor={`${id}-threshold`}>{t("threshold")}</label>
-              <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
-                <Input
-                  id={`${id}-threshold`}
-                  inputMode="decimal"
-                  value={threshold}
-                  aria-invalid={!valid}
-                  aria-describedby={`${id}-hint`}
-                  onChange={(event) => setThreshold(event.target.value)}
-                  className="h-11 w-20 scroll-mt-20 scroll-mb-36 rounded-xl text-right text-foreground tabular-nums md:text-base"
-                />
-                %
-              </span>
-            </div>
-            <p
-              id={`${id}-hint`}
-              aria-live="polite"
-              className={
-                valid
-                  ? `mt-1 ${footnote}`
-                  : "mt-1 text-sm text-red-700 dark:text-red-300"
-              }
-            >
-              {t(valid ? "thresholdInfo" : "invalidThreshold")}
-            </p>
-          </div>
         </div>
       </section>
 
@@ -203,19 +173,17 @@ export function Controls({
         <p className={`mt-2 ${footnote}`}>{t("budgetInfo")}</p>
       </section>
 
-      {dirty && (
+      {dirty && !readOnly && (
         <div className="sticky bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-10 grid grid-cols-2 gap-2 rounded-[20px] border bg-card p-2 shadow-lg">
           <Button
             variant="secondary"
             className="h-11 rounded-xl"
-            onClick={() => {
-              setBranch(data.branch);
-              setThreshold(String(data.branch.threshold));
-            }}
+            type="button"
+            onClick={() => setBranch(data.branch)}
           >
             {t("discard")}
           </Button>
-          <Button type="submit" disabled={!valid} className="h-11 rounded-xl">
+          <Button type="submit" className="h-11 rounded-xl">
             {t("save")}
           </Button>
         </div>

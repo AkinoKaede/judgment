@@ -1,17 +1,19 @@
 import {
   botCopy,
   isSanction,
+  isBulkAction,
+  type BulkAction,
   type Sanction,
   localeFor,
   type Desk,
   type Incident,
   type Rules,
 } from "../shared.ts";
-import { adaptiveDecision, evaluatePost, enforce } from "./policy.ts";
+import { adaptiveDecision, evaluatePost } from "./policy.ts";
 import { drizzle } from "drizzle-orm/d1";
 import { and, count, desc, eq, exists, gte, lt, ne, sql } from "drizzle-orm";
 import { branches, budget, deliveries, incidents, posts } from "./schema.ts";
-import { applySanction } from "./kuroko.ts";
+import { applySanction, deleteAll } from "./kuroko.ts";
 import { activityFor } from "./activity.ts";
 import { profile } from "./uiharu.ts";
 import { assess, knownHarmless, picture, recommend } from "./tree-diagram.ts";
@@ -55,7 +57,6 @@ async function command(env: Env, msg: Message, user: User) {
   }
   const [action, target] = name.split("@");
   if (action !== "/judgment") return false;
-  if (!listed(env.ADMIN_IDS, user.id)) return;
   const bot = await telegram<{ username: string }>(env, "getMe", {});
   if (target && target.toLowerCase() !== bot.username.toLowerCase()) return;
   try {
@@ -100,11 +101,12 @@ export function localSignal(text: string): Incident["signal"] | null {
 const forecast = {
   log: "observed",
   review: "wouldReview",
-  remove: "wouldDelete",
-  eject: "wouldBoth",
-  mute1h: "wouldMute1h",
-  mute24h: "wouldMute24h",
-  ban: "wouldBan",
+  delete: "wouldDelete",
+  delete_all: "wouldDeleteAll",
+  delete_all_and_eject: "wouldBoth",
+  delete_and_mute_1h: "wouldMute1h",
+  delete_and_mute_24h: "wouldMute24h",
+  delete_all_and_ban: "wouldBan",
 } as const;
 
 async function copies(env: Env, msg: Message, key: string) {
@@ -165,24 +167,27 @@ export async function patrol(env: Env, msg: Message, revision: number) {
   const hint = post.highRisk ? "scam" : localSignal(text);
   const db = drizzle(env.DB);
   if (
-    !msg.edit_date &&
-    (text ||
-      visual ||
-      [
-        "voice",
-        "video",
-        "document",
-        "animation",
-        "audio",
-        "video_note",
-        "poll",
-        "location",
-        "contact",
-        "dice",
-        "venue",
-      ].some((k) => k in msg))
+    text ||
+    visual ||
+    [
+      "voice",
+      "video",
+      "document",
+      "animation",
+      "audio",
+      "video_note",
+      "poll",
+      "location",
+      "contact",
+      "dice",
+      "venue",
+      "game",
+      "paid_media",
+      "story",
+      "checklist",
+    ].some((k) => k in msg)
   ) {
-    await db
+    const inserted = await db
       .insert(posts)
       .values({
         chat,
@@ -190,7 +195,25 @@ export async function patrol(env: Env, msg: Message, revision: number) {
         published: msg.date,
         message: msg.message_id,
       })
-      .onConflictDoNothing();
+      .onConflictDoNothing()
+      .returning({ message: posts.message })
+      .get();
+    if (!inserted) {
+      const cleared = await db
+        .select({ message: posts.message })
+        .from(posts)
+        .where(
+          and(
+            eq(posts.chat, chat),
+            eq(posts.member, sender.id),
+            eq(posts.published, msg.date),
+            eq(posts.message, msg.message_id),
+            eq(posts.purged, 1),
+          ),
+        )
+        .get();
+      if (cleared) return;
+    }
   }
   if (!msg.edit_date && !visual && !hint && text.length < 8) return;
   const config = await db
@@ -199,7 +222,6 @@ export async function patrol(env: Env, msg: Message, revision: number) {
       observe: branches.observe,
       rules: branches.rules,
       version: branches.version,
-      threshold: branches.threshold,
     })
     .from(branches)
     .where(and(eq(branches.membership, "active"), eq(branches.chat, chat)))
@@ -216,44 +238,46 @@ export async function patrol(env: Env, msg: Message, revision: number) {
       : 0;
   const duplicate = hits >= 3;
   const reason = duplicate && !post.highRisk ? "repeat" : hint;
-  let finding: Pick<Incident, "signal" | "risk"> | null =
-    reason && reason !== "link" ? { signal: reason, risk: null } : null;
-  const analyze = Boolean(
-    config.ai && (visual || text) && !post.protected && !knownHarmless(msg),
+  let signal = reason === "link" ? null : reason;
+  let classified = false;
+  const candidate = Boolean(
+    config.ai &&
+    env.AI &&
+    (visual || text) &&
+    !post.protected &&
+    !knownHarmless(msg),
   );
   let image: string | undefined;
-  if (analyze || finding) {
+  let activity: Incident["activity"] = null;
+  if (candidate || signal) {
+    const history = await activityFor(env, chat, sender.id, msg.message_id);
+    const analyze = candidate && !history.exempt;
+    if (!signal && !analyze && !msg.edit_date) return;
+    activity = history.activity;
     const role = await member(env, chat, sender.id);
     if (role.status === "creator" || role.status === "administrator") return;
     if (analyze) {
       image = await picture(env, msg).catch(() => undefined);
-      const model = await assess(env, msg, text, finding, image);
-      // Explicit invite and repeat policies can still apply to normal content.
-      if (
-        (reason === "repeat" || reason === "invite") &&
-        (!model || model.risk === null || model.risk < config.threshold / 100)
-      ) {
-        finding = { signal: reason, risk: null };
-      } else {
-        finding = model;
+      const intent = await assess(env, msg, text, image);
+      if (intent === "scam" || intent === "solicitation") {
+        signal = intent;
+        classified = true;
+      } else if (intent && reason !== "repeat" && reason !== "invite") {
+        // Explicit invite and repeat rules apply even to otherwise normal posts.
+        signal = intent === "normal" ? null : intent;
       }
     }
   }
-  if (!finding && !msg.edit_date) return;
-  const activity = finding
-    ? await activityFor(env, chat, sender.id, msg.message_id)
-    : null;
+  if (!signal && !msg.edit_date) return;
   let recommendation: Incident["recommendation"] = null;
   let action: Rules[keyof Rules] = "log";
-  if (finding && activity && !post.protected) {
-    const { signal, risk } = finding;
-    const confirmed = risk !== null && risk >= config.threshold / 100;
+  if (signal && activity && !post.protected) {
     const repeatedPromo =
       reason === "repeat" &&
-      (hint === "invite" || hint === "uncertain" || confirmed);
+      (hint === "invite" || hint === "uncertain" || classified);
     if (repeatedPromo && signal !== "scam") {
       action = config.rules.repeat;
-      finding = { signal: "repeat", risk };
+      signal = "repeat";
     } else if (
       signal === "invite" ||
       (reason === "invite" &&
@@ -261,14 +285,10 @@ export async function patrol(env: Env, msg: Message, revision: number) {
         config.rules.invite === "adaptive")
     )
       action = config.rules.invite;
-    else if (
-      (signal === "scam" || signal === "solicitation") &&
-      enforce(post, signal, risk, config.threshold)
-    ) {
+    else if (signal === "scam" || signal === "solicitation")
       action = config.rules[signal];
-    }
     if (action === "adaptive") {
-      if (confirmed && analyze) {
+      if (classified) {
         const active = await db
           .select({ chat: branches.chat })
           .from(branches)
@@ -282,26 +302,17 @@ export async function patrol(env: Env, msg: Message, revision: number) {
           )
           .get();
         if (active)
-          recommendation = await recommend(
-            env,
-            msg,
-            text,
-            finding,
-            activity,
-            image,
-          );
+          recommendation = await recommend(env, msg, text, activity, image);
       }
       action = adaptiveDecision(
-        finding,
+        signal,
         recommendation,
-        activity,
-        config.threshold,
-        post.highRisk && signal === "scam" && risk === null,
+        post.highRisk && signal === "scam",
       );
     }
   }
-  if (isSanction(action) && msg.chat.type !== "supergroup") action = "remove";
-  const status = !finding
+  if (isSanction(action) && msg.chat.type !== "supergroup") action = "delete";
+  const status = !signal
     ? "allowed"
     : config.observe
       ? forecast[action]
@@ -317,16 +328,15 @@ export async function patrol(env: Env, msg: Message, revision: number) {
       .filter(Boolean)
       .join(" ")
       .slice(0, 128),
-    activity,
+    activity: signal ? activity : null,
     recommendation,
     sanction: null,
     muteUntil: null,
     removal: 0,
-    signal: finding?.signal ?? "uncertain",
-    risk: finding?.risk ?? null,
+    signal: signal ?? "uncertain",
     created: now(),
     status,
-    hidden: finding ? 0 : 1,
+    hidden: signal ? 0 : 1,
     lease: 0,
     reviewed: 0,
   };
@@ -339,12 +349,28 @@ export async function patrol(env: Env, msg: Message, revision: number) {
       setWhere: and(
         lt(incidents.revision, revision),
         ne(incidents.status, "deleted"),
+        ne(incidents.status, "purged"),
         eq(incidents.removal, 0),
       ),
     })
     .returning({ message: incidents.message })
     .get();
   if (!saved || status !== "pending" || action === "review") return;
+  if (isBulkAction(action)) {
+    try {
+      await deleteAll(
+        env,
+        chat,
+        msg.message_id,
+        revision,
+        config.version,
+        action,
+      );
+    } catch {
+      console.warn({ event: "moderation_action_failed" });
+    }
+    return;
+  }
   const actions = [
     resolve(env, chat, msg.message_id, revision, "deleted", config.version),
   ];
@@ -375,7 +401,7 @@ export async function resolve(
   revision: number,
   status: "allowed" | "deleted",
   version?: number,
-  sanction?: Sanction,
+  sanction?: Exclude<Sanction, BulkAction>,
 ) {
   const lease = now() + 30;
   const db = drizzle(env.DB);
@@ -410,7 +436,11 @@ export async function resolve(
     )
     .returning({ member: incidents.member })
     .get();
-  const owned = and(record, eq(incidents.lease, lease));
+  const owned = and(
+    record,
+    eq(incidents.lease, lease),
+    eq(incidents.status, "pending"),
+  );
   if (!acquired) throw new Failure(409);
   if (status === "deleted") {
     try {
@@ -462,7 +492,11 @@ export async function resolve(
   return true;
 }
 
-export async function desk(env: Env, chat: number): Promise<Desk> {
+export async function desk(
+  env: Env,
+  chat: number,
+  canRestrict: boolean,
+): Promise<Desk> {
   const db = drizzle(env.DB);
   const week = and(
     eq(incidents.chat, chat),
@@ -480,7 +514,6 @@ export async function desk(env: Env, chat: number): Promise<Desk> {
         chat: branches.chat,
         title: branches.title,
         ai: branches.ai,
-        threshold: branches.threshold,
         observe: branches.observe,
         rules: branches.rules,
         version: branches.version,
@@ -531,6 +564,7 @@ export async function desk(env: Env, chat: number): Promise<Desk> {
     .map(enrich)
     .sort((a, b) => b.profile.score - a.profile.score);
   return {
+    canRestrict,
     branch: group[0],
     incidents: ranked,
     history: history.map(enrich),

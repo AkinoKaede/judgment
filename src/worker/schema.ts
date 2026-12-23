@@ -1,6 +1,4 @@
-import { sql } from "drizzle-orm";
 import {
-  check,
   index,
   integer,
   primaryKey,
@@ -9,7 +7,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
-import { defaultThreshold, type Incident, type Rules } from "../shared.ts";
+import type { Incident, Rules } from "../shared.ts";
 
 export const branches = sqliteTable(
   "branches",
@@ -27,13 +25,9 @@ export const branches = sqliteTable(
     ai: integer().notNull().default(1),
     rules: text({ mode: "json" }).$type<Rules>().notNull(),
     version: integer().notNull().default(0),
-    threshold: real().notNull().default(defaultThreshold),
     observe: integer().notNull().default(0),
   },
-  (t) => [
-    index("branches_membership").on(t.membership, t.leave_after),
-    check("valid_threshold", sql`${t.threshold} between 0 and 100`),
-  ],
+  (t) => [index("branches_membership").on(t.membership, t.leave_after)],
 );
 
 export const passes = sqliteTable(
@@ -68,7 +62,7 @@ export const memberships = sqliteTable(
   (t) => [primaryKey({ columns: [t.chat, t.member] })],
 );
 
-// Store only the identifiers and timestamps needed for a rolling, replay-safe count.
+// Keep the activity count intact when a moderator clears a member's messages.
 export const posts = sqliteTable(
   "posts",
   {
@@ -76,6 +70,7 @@ export const posts = sqliteTable(
     member: integer().notNull(),
     published: integer().notNull(),
     message: integer().notNull(),
+    purged: integer().notNull().default(0),
   },
   (t) => [
     primaryKey({ columns: [t.chat, t.member, t.published, t.message] }),
@@ -92,7 +87,6 @@ export const incidents = sqliteTable(
     revision: integer().notNull(),
     author: text().notNull(),
     signal: text().$type<Incident["signal"]>().notNull(),
-    risk: real(),
     status: text().$type<Incident["status"]>().notNull().default("pending"),
     sanction: text().$type<Incident["sanction"]>(),
     muteUntil: integer("mute_until"),

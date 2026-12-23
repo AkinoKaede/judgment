@@ -1,9 +1,4 @@
-import type {
-  Activity,
-  Decision,
-  Incident,
-  Recommendation,
-} from "../shared.ts";
+import type { Decision, Incident, Recommendation } from "../shared.ts";
 import type { Message } from "./telegram.ts";
 
 const warning =
@@ -42,42 +37,13 @@ export function evaluatePost(msg: Message, text: string) {
   return { protected: false, highRisk };
 }
 
-// Never act on a member's historical score alone.
-export function enforce(
-  post: ReturnType<typeof evaluatePost>,
-  signal: Incident["signal"],
-  risk: number | null,
-  threshold: number,
-) {
-  if (post.protected) return false;
-  if (risk === null) return post.highRisk && signal === "scam";
-  return (
-    (signal === "scam" || signal === "solicitation") && risk >= threshold / 100
-  );
-}
-
-// Local patterns can protect the chat during a model outage, but only AI
-// recommendations with independent message evidence may restrict a member.
 export function adaptiveDecision(
-  finding: Pick<Incident, "signal" | "risk">,
+  signal: Incident["signal"],
   recommendation: Recommendation | null,
-  activity: Activity,
-  threshold: number,
   localScam: boolean,
 ): Decision {
-  const confidence = finding.risk;
-  if (!recommendation) return localScam ? "remove" : "log";
-  if (
-    confidence === null ||
-    confidence < threshold / 100 ||
-    recommendation.probability < threshold / 100
-  )
-    return "log";
-  if (recommendation.choice !== "ban") return recommendation.choice;
-  if (
-    finding.signal !== "scam" ||
-    Math.min(confidence, recommendation.probability) < 0.99
-  )
-    return "review";
-  return recommendation.context && activity.manualDeletes > 0 ? "ban" : "eject";
+  if (!recommendation) return localScam ? "delete" : "log";
+  if (recommendation.choice !== "delete_all_and_ban")
+    return recommendation.choice;
+  return signal === "scam" ? "delete_all_and_ban" : "review";
 }

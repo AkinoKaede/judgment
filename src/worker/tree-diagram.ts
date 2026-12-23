@@ -3,7 +3,6 @@ import { drizzle } from "drizzle-orm/d1";
 import { budget } from "./schema.ts";
 import {
   dailyLimit,
-  type Incident,
   type Activity,
   type Recommendation,
   type Decision,
@@ -36,7 +35,9 @@ const intent = {
 const messageActions = {
   log: "Take no action: benign post, quoted warning or legitimate invitation",
   review: "Ask a moderator: evidence is unclear or contradictory",
-  remove: "Delete the post: it breaks the group spam policy",
+  delete: "Delete the post: it breaks the group spam policy",
+  delete_all:
+    "Delete all recent messages by this sender but keep them in the group: a clear sequence of spam posts that needs cleanup",
 };
 
 const responsePolicy = {
@@ -44,7 +45,7 @@ const responsePolicy = {
   instructions: [
     "Choose the least severe action that stops the harm in `post`. An attached post image is part of the post.",
     evidence,
-    "The current post must justify the action by itself. `finding` is an earlier automated classification, not proof.",
+    "The current post must justify the action by itself. Choose log for legitimate content and review if the violation is unclear.",
     "Use `groupHistoryLast7Days` and `membershipMinutes` only to tell an accident from sustained abuse. `manualDeletes` were confirmed by moderators; `automaticDeletes` were not.",
     "`profile` text or the avatar may only corroborate the same offer or link that the post advertises.",
     "`imageOrder` names each image in order.",
@@ -52,14 +53,15 @@ const responsePolicy = {
   ].join(" "),
   criteria: {
     ...messageActions,
-    remove: "Delete the post: isolated, low-impact, off-topic promotion",
-    mute1h:
+    delete: "Delete the post: isolated, low-impact, off-topic promotion",
+    delete_and_mute_1h:
       "Delete and mute for 1 hour: a short promotional burst likely to stop after a pause",
-    mute24h:
+    delete_and_mute_24h:
       "Delete and mute for 24 hours: persistent, disruptive solicitation",
-    eject:
-      "Delete and remove the sender, who may rejoin: clear scam, credential theft or malicious solicitation, including a first offense",
-    ban: "Delete and ban permanently: serious fraud repeated after a moderator-confirmed violation",
+    delete_all_and_eject:
+      "Delete all recent messages and remove the sender, who may rejoin: clear scam, credential theft or malicious solicitation, including a first offense",
+    delete_all_and_ban:
+      "Delete all recent messages and ban the sender permanently: the post itself clearly demonstrates serious fraud or credential theft, even on a first offense",
   } satisfies Record<Decision, string>,
 };
 
@@ -69,23 +71,11 @@ function parseChoice<T extends string>(
   criteria: Partial<Record<T, string>>,
 ) {
   const answers = raw.answers as
-    | Record<
-        string,
-        { choice?: string; probabilities?: Record<string, number> }
-      >
-    | undefined;
+    Record<string, { choice?: unknown }> | undefined;
   const choice = answers?.[key]?.choice;
-  if (typeof choice !== "string" || !Object.hasOwn(criteria, choice))
-    return null;
-  const probability = answers?.[key]?.probabilities?.[choice];
-  if (
-    typeof probability !== "number" ||
-    !Number.isFinite(probability) ||
-    probability < 0 ||
-    probability > 1
-  )
-    return null;
-  return { choice: choice as T, probability } as const;
+  return typeof choice === "string" && Object.hasOwn(criteria, choice)
+    ? (choice as T)
+    : null;
 }
 
 export function parseDecision(raw: Record<string, unknown>) {
@@ -217,18 +207,17 @@ function remember({ sticker }: Message) {
   harmless.add(sticker.file_unique_id);
 }
 
-type Finding = Pick<Incident, "risk" | "signal">;
+// A missing result allows local rules to run. An explicit normal verdict clears a local suspicion.
 export async function assess(
   env: Env,
   message: Message,
   text: string,
-  local: Finding | null,
   image?: string,
-): Promise<Finding | null> {
+): Promise<keyof typeof intent.criteria | null> {
   try {
     // Oversized rich messages and incomplete media can omit crucial context.
     if (text.length > 4096 || (attachment(message) && !image))
-      return { signal: "uncertain", risk: null };
+      return "uncertain";
     const response = await run(
       env,
       describe(message, text),
@@ -236,18 +225,11 @@ export async function assess(
       image ? [image] : [],
     );
     const decision = response && parseDecision(response);
-    if (!decision) return local;
-    if (decision.choice === "uncertain") {
-      return { signal: "uncertain", risk: null };
-    }
-    if (decision.choice === "normal") {
-      if (decision.probability >= 0.9) remember(message);
-      return null;
-    }
-    return { signal: decision.choice, risk: decision.probability };
+    if (decision === "normal") remember(message);
+    return decision;
   } catch {
     console.warn({ event: "tree_diagram_unavailable" });
-    return local;
+    return null;
   }
 }
 
@@ -255,17 +237,14 @@ export async function recommend(
   env: Env,
   message: Message,
   text: string,
-  finding: Finding,
   activity: Activity,
   image?: string,
 ): Promise<Recommendation | null> {
   if (!env.AI || !message.from || (attachment(message) && !image && !text))
     return null;
   try {
-    const state: Record<string, unknown> = {
-      ...describe(message, text),
-      finding,
-    };
+    // Let the action choice reassess the post without seeing the first verdict.
+    const state: Record<string, unknown> = describe(message, text);
     const images: string[] = [];
     const imageOrder: string[] = [];
     if (image) {
@@ -309,11 +288,11 @@ export async function recommend(
       { action: { ...responsePolicy, criteria } },
       images,
     );
-    const answer =
+    const choice =
       response && parseChoice<Decision>(response, "action", criteria);
-    return answer
+    return choice
       ? {
-          ...answer,
+          choice,
           context: true,
           avatar: imageOrder.includes("avatar"),
         }

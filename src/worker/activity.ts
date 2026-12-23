@@ -9,7 +9,7 @@ export async function activityFor(
   chat: number,
   member: number,
   message: number,
-): Promise<Activity> {
+) {
   const db = drizzle(env.DB);
   const since = now() - 7 * 86400;
   const [membership, messages, outcomes] = await db.batch([
@@ -18,7 +18,10 @@ export async function activityFor(
       .from(memberships)
       .where(and(eq(memberships.chat, chat), eq(memberships.member, member))),
     db
-      .select({ total: count() })
+      .select({
+        total: count(),
+        days: sql<number>`count(distinct ${posts.published} / 86400)`,
+      })
       .from(posts)
       .where(
         and(
@@ -30,6 +33,7 @@ export async function activityFor(
       ),
     db
       .select({
+        flagged: sql<number>`count(*) filter (where ${incidents.status} in ('pending','purged'))`,
         manualDeletes: sql<number>`count(*) filter (where ${incidents.status}='deleted' and ${incidents.reviewed}=1)`,
         automaticDeletes: sql<number>`count(*) filter (where ${incidents.status}='deleted' and ${incidents.reviewed}=0)`,
         approvals: sql<number>`count(*) filter (where ${incidents.status}='allowed' and ${incidents.reviewed}=1)`,
@@ -44,9 +48,19 @@ export async function activityFor(
         ),
       ),
   ]);
-  return {
+  const { flagged, ...history } = outcomes[0];
+  const activity: Activity = {
     joined: membership[0]?.joined ?? null,
     priorMessages: messages[0].total,
-    ...outcomes[0],
+    ...history,
   };
+  // Require activity across multiple days even when Telegram has no join date.
+  const exempt =
+    (activity.joined === null || activity.joined <= now() - 72 * 3600) &&
+    activity.priorMessages >= 10 &&
+    messages[0].days >= 3 &&
+    activity.manualDeletes === 0 &&
+    activity.automaticDeletes === 0 &&
+    flagged === 0;
+  return { activity, exempt };
 }

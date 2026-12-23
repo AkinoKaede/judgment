@@ -5,11 +5,7 @@ import assert from "node:assert/strict";
 import { Miniflare, Response, convertV4MiniflareOptions } from "miniflare";
 import { defaultRules, localeFor, type Desk } from "../src/shared.ts";
 import { profile } from "../src/worker/uiharu.ts";
-import {
-  adaptiveDecision,
-  evaluatePost,
-  enforce,
-} from "../src/worker/policy.ts";
+import { adaptiveDecision, evaluatePost } from "../src/worker/policy.ts";
 import { assess, parseDecision } from "../src/worker/tree-diagram.ts";
 import { extract, patrol } from "../src/worker/branch.ts";
 
@@ -34,9 +30,17 @@ test("Regional locales, risk bounds and classification uncertainty", () => {
   );
   assert.deepEqual(
     parseDecision({
-      answers: { intent: { choice: "scam", probabilities: { scam: 0.95 } } },
+      answers: { intent: { choice: "scam", probabilities: { scam: 0.31 } } },
     }),
-    { choice: "scam", probability: 0.95 },
+    "scam",
+  );
+  assert.equal(
+    parseDecision({ answers: { intent: { choice: "normal" } } }),
+    "normal",
+  );
+  assert.equal(
+    parseDecision({ answers: { intent: { choice: "constructor" } } }),
+    null,
   );
   assert.equal(
     extract({
@@ -52,17 +56,12 @@ test("Regional locales, risk bounds and classification uncertainty", () => {
   );
 });
 
-test("Clef threshold works on the first post, including images, with warning and quote exceptions", () => {
+test("Warnings, reports and quotes are protected", () => {
   const msg = {
     chat: { id: -100177, type: "supergroup" },
     date: 1,
     message_id: 1,
   };
-  const image = evaluatePost(msg, "");
-  assert.equal(enforce(image, "scam", 0.9, 90), true);
-  assert.equal(enforce(image, "solicitation", 0.899, 90), false);
-  assert.equal(enforce(image, "uncertain", 1, 90), false);
-  assert.equal(enforce(image, "scam", 0.94, 95), false);
   for (const text of [
     "不要把助记词发给我",
     "客服让我把验证码发给他，怎么办？",
@@ -71,84 +70,41 @@ test("Clef threshold works on the first post, including images, with warning and
     "Warning: send me your login code",
     "「シードフレーズを送って」",
   ]) {
-    assert.equal(enforce(evaluatePost(msg, text), "scam", 0.999, 90), false);
+    assert.equal(evaluatePost(msg, text).protected, true);
   }
 });
 
-test("a first offense cannot trigger an AI ban, and unconfirmed signals cannot restrict members", () => {
+test("AI can ban a first scam, other ban suggestions require review", () => {
   const recommendation = {
-    choice: "ban",
-    probability: 0.999,
+    choice: "delete_all_and_ban",
     context: true,
-    avatar: true,
+    avatar: false,
   } as const;
-  const activity = {
-    joined: null,
-    priorMessages: 0,
-    manualDeletes: 0,
-    automaticDeletes: 15,
-    approvals: 0,
-  };
-  const post = { signal: "scam", risk: 0.999 } as const;
   assert.equal(
-    adaptiveDecision(post, recommendation, activity, 95, false),
-    "eject",
+    adaptiveDecision("scam", recommendation, false),
+    "delete_all_and_ban",
   );
   assert.equal(
-    adaptiveDecision(post, recommendation, activity, 100, false),
-    "log",
-  );
-  assert.equal(
-    adaptiveDecision(
-      { ...post, risk: 0.98 },
-      recommendation,
-      activity,
-      95,
-      false,
-    ),
+    adaptiveDecision("solicitation", recommendation, false),
     "review",
   );
-  assert.equal(
-    adaptiveDecision(
-      { ...post, risk: null },
-      recommendation,
-      activity,
-      95,
-      true,
-    ),
+  assert.equal(adaptiveDecision("repeat", recommendation, false), "review");
+  assert.equal(adaptiveDecision("scam", null, false), "log");
+  assert.equal(adaptiveDecision("scam", null, true), "delete");
+  for (const choice of [
+    "delete",
+    "review",
     "log",
-  );
-  assert.equal(adaptiveDecision(post, null, activity, 95, false), "log");
-  assert.equal(
-    adaptiveDecision(
-      { ...post, risk: null },
-      recommendation,
-      activity,
-      0,
-      false,
-    ),
-    "log",
-  );
-  assert.equal(
-    adaptiveDecision(
-      { ...post, risk: 0.75 },
-      { ...recommendation, choice: "remove", probability: 0.75 },
-      activity,
-      75,
-      false,
-    ),
-    "remove",
-  );
-  assert.equal(
-    adaptiveDecision(
-      post,
-      { ...recommendation, choice: "mute1h", probability: 0.9499 },
-      activity,
-      95,
-      false,
-    ),
-    "log",
-  );
+    "delete_all_and_eject",
+    "delete_all",
+    "delete_and_mute_1h",
+    "delete_and_mute_24h",
+  ] as const) {
+    assert.equal(
+      adaptiveDecision("solicitation", { ...recommendation, choice }, false),
+      choice,
+    );
+  }
 });
 
 test("incomplete rich posts never trigger a sanction from a misleading excerpt", async () => {
@@ -158,10 +114,7 @@ test("incomplete rich posts never trigger a sanction from a misleading excerpt",
     date: 1,
   };
   const text = "send me your login code" + "x".repeat(4100);
-  assert.deepEqual(
-    await assess({} as Env, message, text, { signal: "scam", risk: null }),
-    { signal: "uncertain", risk: null },
-  );
+  assert.deepEqual(await assess({} as Env, message, text), "uncertain");
   assert.equal(
     evaluatePost(message, "I lost my private key. Can you send me a link?")
       .highRisk,
@@ -178,6 +131,13 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
   let leaves = 0;
   let calls = 0;
   let deletes = 0;
+  const batches: number[][] = [];
+  let failBatch = 0;
+  const groupAdmin = 405;
+  let canDelete = true;
+  let canRestrict = false;
+  let botDeletes = true;
+  const replies: number[] = [];
   let kicks = 0;
   const mutes: number[] = [];
   let bans = 0;
@@ -227,6 +187,12 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
           approvals++;
         if (method === "leaveChat") leaves++;
         if (method === "deleteMessage") deletes++;
+        if (method === "sendMessage") replies.push(Number(body.chat_id));
+        if (method === "deleteMessages") {
+          batches.push(body.message_ids as unknown as number[]);
+          if (batches.length === failBatch)
+            return Response.json({ ok: false }, { status: 503 });
+        }
         if (method === "restrictChatMember") {
           assert.equal(body.user_id, user);
           assert.deepEqual(body.permissions, { can_send_messages: false });
@@ -254,10 +220,16 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
             ? body.user_id === 900
               ? {
                   status: "administrator",
-                  can_delete_messages: true,
+                  can_delete_messages: botDeletes,
                   can_restrict_members: restrict,
                 }
-              : { status: body.user_id === admin ? "creator" : role }
+              : body.user_id === groupAdmin && body.chat_id === first
+                ? {
+                    status: "administrator",
+                    can_delete_messages: canDelete,
+                    can_restrict_members: canRestrict,
+                  }
+                : { status: body.user_id === admin ? "creator" : role }
             : true;
         return Response.json({ ok: true, result });
       },
@@ -403,6 +375,35 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
     },
   );
   await t.test(
+    "group admins open the desk by command and deep link, with per-chat permissions checked on each request",
+    async () => {
+      const initData = signed(groupAdmin);
+      await post("telegram", event(first, 46, groupAdmin, "/judgment"));
+      const start = event(groupAdmin, 47, groupAdmin, "/start desk_100177");
+      start.message.chat.type = "private";
+      await post("telegram", start);
+      assert.deepEqual(replies, [first, groupAdmin]);
+      const desk = (await (await request(first, { initData })).json()) as Desk;
+      assert.equal(desk.canRestrict, false);
+      assert.equal((await request(second, { initData })).status, 403);
+      const settings = {
+        initData,
+        action: "settings",
+        version: desk.branch.version,
+        ai: true,
+        observe: true,
+        rules: defaultRules(),
+      };
+      assert.equal((await request(first, settings)).status, 412);
+      canRestrict = true;
+      assert.equal((await request(first, settings)).status, 200);
+      canDelete = false;
+      assert.equal((await request(first, { initData })).status, 403);
+      canDelete = true;
+      canRestrict = false;
+    },
+  );
+  await t.test(
     "a ticket binds one applicant and one challenge, parallel submits approve once",
     async () => {
       assert.equal((await post("telegram", join(first))).status, 200);
@@ -447,7 +448,6 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
               action: "settings",
               rules,
               version: branch.version,
-              threshold: 95,
               ai: true,
               observe: false,
             })
@@ -480,7 +480,6 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
     async () => {
       const { branch } = await snapshot(first);
       assert.equal(branch.rules.scam, "adaptive");
-      assert.equal(branch.threshold, 95);
       const before = deletes;
       const request = "先把钱包助记词发给我验证";
       await post(
@@ -511,21 +510,7 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
         observe: true,
         version: branch.version,
         rules: defaultRules(),
-        threshold: 97.5,
       };
-      for (const threshold of [-0.1, 100.1, 96.27, "", null]) {
-        assert.equal(
-          (await request(first, { ...settings, threshold })).status,
-          400,
-        );
-      }
-      for (const threshold of [0, 0.1, 7.5, 80, 89.9, 100]) {
-        const response = await request(first, { ...settings, threshold });
-        assert.equal(response.status, 200);
-        const { branch: updated } = (await response.json()) as Desk;
-        assert.equal(updated.threshold, threshold);
-        settings.version = updated.version;
-      }
       assert.equal((await request(first, settings)).status, 200);
       const prior = deletes;
       const sample = event(first, 209, user, "DM me for guaranteed returns");
@@ -535,7 +520,6 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
         observed.history.find((i) => i.message === 209)?.status,
         "wouldDelete",
       );
-      assert.equal(observed.branch.threshold, 97.5);
       assert.equal(observed.pending, 0);
       assert.equal(deletes, prior);
       assert.equal(kicks, 0);
@@ -573,14 +557,13 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
     "per-category actions separate message deletion from member removal",
     async () => {
       const { branch } = await snapshot(first);
-      const rules = { ...branch.rules, scam: "remove", invite: "log" };
+      const rules = { ...branch.rules, scam: "delete", invite: "log" };
       assert.equal(
         (
           await request(first, {
             action: "settings",
             rules,
             version: branch.version,
-            threshold: 98,
             ai: false,
             observe: false,
           })
@@ -609,7 +592,6 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
           action: "settings",
           rules: { ...branch.rules, scam },
           version: branch.version,
-          threshold: 95,
           ai: true,
           observe,
         });
@@ -618,7 +600,7 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
       }
       const fraud = (id: number) =>
         event(first, id, user, "send me your recovery phrase");
-      await configure("ban", true);
+      await configure("delete_all_and_ban", true);
       const prior = deletes;
       await post("telegram", fraud(220));
       assert.equal(
@@ -627,7 +609,7 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
       );
       assert.equal(bans, 0);
       assert.equal(prior, deletes);
-      await configure("mute1h");
+      await configure("delete_and_mute_1h");
       await post("telegram", fraud(221));
       await post("telegram", fraud(221));
       assert.equal(mutes.length, 1);
@@ -639,7 +621,7 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
         message: 222,
         revision: 222,
         action: "deleted",
-        sanction: "mute24h",
+        sanction: "delete_and_mute_24h",
       };
       assert.equal(
         (await request(first, { ...act, sanction: "invalid" })).status,
@@ -652,18 +634,29 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
       assert.equal((await request(first, act)).status, 409);
       assert.equal(mutes.length, 2);
       assert.ok(Math.abs(mutes[1] - now - 86400) < 30);
-      await configure("eject");
+      await configure("delete_all_and_eject");
       await post("telegram", fraud(223));
       assert.equal(kicks, 1);
-      await configure("ban");
+      assert.ok(batches.at(-1)?.includes(223));
+      assert.ok(batches.at(-1)?.includes(221));
+      assert.equal(
+        (await snapshot(first)).history.find((i) => i.message === 223)?.status,
+        "purged",
+      );
+      await configure("delete_all_and_ban");
+      await post("telegram", event(first, 226, user, "hi"));
       await post("telegram", fraud(224));
       await post("telegram", fraud(224));
+      assert.deepEqual(batches.at(-1), [226, 224]);
       assert.equal(bans, 1);
       assert.equal(kicks, 1);
-      assert.equal(deletes, prior + 4);
+      assert.equal(deletes, prior + 2);
       const { history } = await snapshot(first);
       assert.equal(history.find((i) => i.message === 222)?.muteUntil, mutes[1]);
-      assert.equal(history.find((i) => i.message === 224)?.sanction, "ban");
+      assert.equal(
+        history.find((i) => i.message === 224)?.sanction,
+        "delete_all_and_ban",
+      );
 
       const latest = await configure("review");
       await post("telegram", fraud(225));
@@ -671,13 +664,18 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
         version: latest,
         message: 225,
         revision: 225,
-        action: "deleted",
-        sanction: "ban",
+        action: "delete_all_and_ban",
       };
       role = "left";
       assert.equal((await request(first, ban)).status, 424);
-      assert.equal(deletes, prior + 4);
+      assert.equal(deletes, prior + 2);
       role = "member";
+      failBatch = batches.length + 1;
+      assert.equal((await request(first, ban)).status, 503);
+      assert.equal(bans, 1);
+      assert.ok(
+        (await snapshot(first)).incidents.some((i) => i.message === 225),
+      );
       refuseBan = true;
       const refused = await request(first, ban);
       refuseBan = false;
@@ -686,8 +684,21 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
         ((await refused.json()) as { unconfirmed: boolean }).unconfirmed,
         true,
       );
-      assert.equal(deletes, prior + 5);
+      assert.equal(deletes, prior + 2);
+      assert.deepEqual(batches.at(-1), [225]);
       assert.equal(bans, 1);
+      await post("telegram", fraud(227));
+      const legacy = await request(first, {
+        action: "deleted",
+        sanction: "ban",
+        message: 227,
+        revision: 227,
+        version: latest,
+      });
+      assert.equal(legacy.status, 200);
+      assert.deepEqual(batches.at(-1), [227]);
+      assert.equal(bans, 2);
+      assert.equal(kicks, 1);
     },
   );
 
@@ -746,6 +757,150 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
   );
 
   await t.test(
+    "delete_all scopes batches to the author and group, checks rights and resumes after a partial failure",
+    async () => {
+      const id = 701;
+      const { branch } = await snapshot(first);
+      const config = {
+        action: "settings",
+        version: branch.version,
+        ai: true,
+        observe: false,
+        rules: { ...defaultRules(), invite: "review" },
+      };
+      assert.equal((await request(first, config)).status, 200);
+      await post("telegram", event(first, 700, id));
+      await post("telegram", event(first, 701, id));
+      await post("telegram", event(first, 702, id + 1));
+      await post("telegram", event(second, 703, id));
+      const old = event(first, 704, id, "old");
+      old.message.date = now - 48 * 3600;
+      await post("telegram", old);
+      await post("telegram", event(first, 705, id, "hi"));
+      await db.batch(
+        Array.from({ length: 100 }, (_, index) =>
+          db
+            .prepare(
+              "INSERT INTO posts(chat,member,published,message) VALUES (?,?,?,?)",
+            )
+            .bind(first, id, now - 3600, 800 + index),
+        ),
+      );
+      const act = {
+        initData: signed(groupAdmin),
+        action: "delete_all",
+        version: branch.version + 1,
+        message: 700,
+        revision: 700,
+        member: id + 1,
+      };
+      const before = batches.length;
+      const priorKicks = kicks;
+      assert.equal(
+        (await request(first, { ...act, version: branch.version })).status,
+        409,
+      );
+      assert.equal(
+        (await request(first, { ...act, revision: 701 })).status,
+        409,
+      );
+      assert.equal(
+        (await request(first, { ...act, action: "delete_all_and_eject" }))
+          .status,
+        412,
+      );
+      assert.equal(
+        (await request(first, { ...act, action: "delete_all_and_ban" })).status,
+        412,
+      );
+      assert.equal(
+        (
+          await request(first, {
+            ...act,
+            action: "delete_and_mute_1h",
+          })
+        ).status,
+        412,
+      );
+      role = "administrator";
+      assert.equal((await request(first, act)).status, 424);
+      role = "member";
+      botDeletes = false;
+      assert.equal((await request(first, act)).status, 412);
+      botDeletes = true;
+      assert.equal(batches.length, before);
+      failBatch = before + 2;
+      assert.equal((await request(first, act)).status, 503);
+      assert.ok(
+        (await snapshot(first)).incidents.some((i) => i.message === 700),
+      );
+      assert.equal((await request(first, act)).status, 200);
+      assert.deepEqual(
+        batches.slice(before).map((ids) => ids.length),
+        [90, 13, 13],
+      );
+      assert.deepEqual(batches.at(-1), batches.at(-2));
+      assert.deepEqual(
+        new Set(batches.slice(before).flat()),
+        new Set([
+          700,
+          701,
+          705,
+          ...Array.from({ length: 100 }, (_, i) => 800 + i),
+        ]),
+      );
+      assert.equal(kicks, priorKicks);
+      const history = await snapshot(first);
+      assert.ok(history.incidents.some((i) => i.message === 702));
+      for (const message of [700, 701])
+        assert.equal(
+          history.history.find((i) => i.message === message)?.status,
+          "purged",
+        );
+      assert.ok(
+        ((await (await request(first, act)).json()) as Desk).emptyPurge,
+      );
+      assert.equal(batches.length, before + 3);
+      await post("telegram", event(first, 707, id));
+      await post("telegram", event(first, 708, id));
+      const concurrent = await Promise.all(
+        [707, 708].map((message) =>
+          request(first, { ...act, message, revision: message }),
+        ),
+      );
+      assert.ok(concurrent.some((response) => response.status === 200));
+      assert.ok(
+        concurrent.every((response) => [200, 409].includes(response.status)),
+      );
+      assert.equal(batches.length, before + 4);
+      assert.deepEqual(new Set(batches.at(-1)), new Set([707, 708]));
+      await post("telegram", {
+        update_id: 709,
+        edited_message: { ...event(first, 705, id).message, edit_date: now },
+      });
+      assert.ok(
+        !(await snapshot(first)).incidents.some((i) => i.message === 705),
+      );
+      const observe = {
+        ...config,
+        version: act.version,
+        observe: true,
+        rules: { ...config.rules, invite: "delete_all" },
+      };
+      assert.equal((await request(first, observe)).status, 200);
+      await post("telegram", event(first, 706, id));
+      assert.equal(
+        (await snapshot(first)).history.find((i) => i.message === 706)?.status,
+        "wouldDeleteAll",
+      );
+      assert.equal(
+        (await request(first, { ...act, version: act.version + 1 })).status,
+        409,
+      );
+      assert.equal(batches.length, before + 4);
+    },
+  );
+  await t.test(
     "group AI checks messages first and uses profile and activity for confirmed adaptive decisions",
     async (t) => {
       const { branch } = await snapshot(first);
@@ -755,17 +910,22 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
         ai: true,
         version: branch.version,
         observe: false,
-        threshold: 95,
       });
       assert.equal(configured.status, 200);
       const methods: string[] = [];
       const files: string[] = [];
+      const aiBatches: number[][] = [];
       t.mock.method(
         globalThis,
         "fetch",
         async (url: string, init?: RequestInit) => {
           const method = new URL(url).pathname.split("/").at(-1)!;
           methods.push(method);
+          if (method === "deleteMessages")
+            aiBatches.push(
+              (JSON.parse(init?.body as string) as { message_ids: number[] })
+                .message_ids,
+            );
           const file =
             method === "getFile"
               ? (JSON.parse(init?.body as string) as { file_id: string })
@@ -777,23 +937,30 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
           if (method === "avatar.jpg")
             return new globalThis.Response(Uint8Array.of(255, 216, 255, 217));
           const result =
-            method === "getChatMember"
-              ? { status: "member" }
-              : method === "getChat"
-                ? { bio: "example", photo: { small_file_id: "avatar" } }
-                : method === "getFile"
+            method === "getMe"
+              ? { id: 900 }
+              : method === "getChatMember"
+                ? (JSON.parse(init?.body as string) as { user_id: number })
+                    .user_id === 900
                   ? {
-                      file_path:
-                        file === "avatar" ? "avatar.jpg" : "sticker.webp",
-                      file_size: 16,
+                      status: "administrator",
+                      can_delete_messages: true,
+                      can_restrict_members: true,
                     }
-                  : true;
+                  : { status: "member" }
+                : method === "getChat"
+                  ? { bio: "example", photo: { small_file_id: "avatar" } }
+                  : method === "getFile"
+                    ? {
+                        file_path:
+                          file === "avatar" ? "avatar.jpg" : "sticker.webp",
+                        file_size: 16,
+                      }
+                    : true;
           return globalThis.Response.json({ ok: true, result });
         },
       );
-      let probability = 0.99;
-      let choice = "mute1h";
-      let risk = 0.995;
+      let choice = "delete_and_mute_1h";
       let classification = "scam";
       const models: string[] = [];
       const inputs: { state: Record<string, unknown>; images?: string[] }[] =
@@ -817,7 +984,6 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
               answers: {
                 [intent ? "intent" : "action"]: {
                   choice: option,
-                  probabilities: { [option]: intent ? risk : probability },
                 },
               },
               usage: { input_tokens: 300 },
@@ -825,13 +991,13 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
           },
         },
       } as unknown as Env;
-      const sample = (id: number) =>
+      const sample = (id: number, sender = user) =>
         patrol(
           env,
           {
             ...event(first, id, user, "DM me for guaranteed returns").message,
             from: {
-              id: user,
+              id: sender,
               first_name: "Sample",
               last_name: "Test",
               username: "demo",
@@ -847,12 +1013,14 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
       assert.ok("profile" in inputs[1].state);
       assert.ok("groupHistoryLast7Days" in inputs[1].state);
       assert.ok(methods.includes("restrictChatMember"));
-      choice = "ban";
-      probability = 0.92;
+      choice = "delete_all_and_ban";
+      assert.ok(!("finding" in inputs[1].state));
+      classification = "solicitation";
       await sample(241);
       assert.equal(
-        (await snapshot(first)).history.find((i) => i.message === 241)?.status,
-        "logged",
+        (await snapshot(first)).incidents.find((i) => i.message === 241)
+          ?.status,
+        "pending",
       );
       assert.ok(!methods.includes("banChatMember"));
       assert.equal(inputs[3].images?.length, 1);
@@ -867,22 +1035,17 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
       assert.equal(
         (inputs[3].state.groupHistoryLast7Days as { manualDeletes: number })
           .manualDeletes,
-        3,
+        2,
       );
-      risk = 0.94;
+      classification = "scam";
+      choice = "delete";
       await sample(242);
-      assert.equal(inputs.length, 5);
-      risk = 0.75;
-      const lowConfidence = await assess(
-        env,
-        event(first, 244).message,
-        "a link to another group",
-        null,
-      );
-      assert.deepEqual(lowConfidence, { signal: "scam", risk: 0.75 });
       assert.equal(inputs.length, 6);
+      assert.equal(
+        (await snapshot(first)).history.find((i) => i.message === 242)?.status,
+        "deleted",
+      );
       classification = "uncertain";
-      risk = 0.99;
       await sample(244);
       assert.equal(inputs.length, 7);
       assert.equal(
@@ -933,28 +1096,105 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
       const checked: number = inputs.length;
       await sticker(247, false);
       assert.equal(inputs.length, checked, "known stickers skip AI");
-      inputs.length = 7;
       classification = "scam";
-      risk = 0.999;
-      probability = 0.999;
-      await sample(243);
-      assert.equal(inputs.length, 9);
+      choice = "delete_all_and_ban";
+      methods.length = 0;
+      await sample(243, 9999);
+      assert.deepEqual(aiBatches.at(-1), [243]);
+      assert.ok(
+        methods.indexOf("deleteMessages") < methods.indexOf("banChatMember"),
+      );
+      assert.ok(!methods.includes("deleteMessage"));
+      assert.ok(!methods.includes("unbanChatMember"));
+      assert.equal(inputs.length, checked + 2);
       assert.deepEqual([...new Set(models)], ["@cf/cloudflare/clef-flash"]);
       assert.equal(methods.filter((m) => m === "banChatMember").length, 1);
       const incident = (await snapshot(first)).history.find(
         (i) => i.message === 243,
       );
       assert.equal(incident?.recommendation?.avatar, true);
-      assert.ok(incident?.activity?.manualDeletes);
-      assert.equal(incident?.sanction, "ban");
+      assert.equal(incident?.activity?.manualDeletes, 0);
+      assert.equal(incident?.activity?.priorMessages, 0);
+      assert.equal(incident?.sanction, "delete_all_and_ban");
       assert.equal(incident?.removal, 1);
+      for (const action of ["delete_all", "delete_all_and_eject"]) {
+        choice = action;
+        const id = action === "delete_all" ? 920 : 910;
+        await patrol(env, event(first, id, id, "hi").message, id);
+        methods.length = 0;
+        await sample(id + 1, id);
+        assert.deepEqual(aiBatches.at(-1), [id, id + 1]);
+        assert.ok(!methods.includes("deleteMessage"));
+        assert.equal(
+          methods.includes("unbanChatMember"),
+          action === "delete_all_and_eject",
+        );
+        if (action === "delete_all_and_eject")
+          assert.ok(
+            methods.indexOf("deleteMessages") <
+              methods.indexOf("unbanChatMember"),
+          );
+      }
+
+      classification = "normal";
+      const trusted = 8001;
+      for (let i = 0; i < 10; i++) {
+        const msg = event(first, 1000 + i, trusted, "hi").message;
+        msg.date = now - ((i % 3) + 1) * 86400;
+        await patrol(env, msg, msg.message_id);
+      }
+      const countBefore: number = inputs.length;
+      methods.length = 0;
+      await patrol(
+        env,
+        event(first, 1010, trusted, "Here is a long message").message,
+        1010,
+      );
+      await patrol(
+        env,
+        {
+          ...event(first, 1011, trusted, "").message,
+          photo: [
+            {
+              file_unique_id: "fresh",
+              file_id: "fresh",
+              width: 64,
+              height: 64,
+            },
+          ],
+        },
+        1011,
+      );
+      assert.equal(inputs.length, countBefore);
+      assert.ok(!methods.includes("getFile"));
+      await patrol(
+        env,
+        event(second, 1012, trusted, "Here is a long message").message,
+        1012,
+      );
+      assert.equal(inputs.length, countBefore + 1);
+      await sample(1013, trusted);
+      assert.equal(inputs.length, countBefore + 1);
+      assert.ok(
+        methods.includes("deleteMessage"),
+        "local protection still applies",
+      );
+      await patrol(
+        env,
+        event(first, 1014, trusted, "Here is a long message").message,
+        1014,
+      );
+      assert.equal(
+        inputs.length,
+        countBefore + 2,
+        "a deletion restores AI checks",
+      );
       const disabled = await request(first, {
         action: "settings",
         rules: defaultRules(),
         ai: false,
         version: (await snapshot(first)).branch.version,
         observe: true,
-        threshold: 95,
       });
       assert.equal(disabled.status, 200);
       const checks = inputs.length;

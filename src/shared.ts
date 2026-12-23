@@ -9,16 +9,29 @@ export function localeFor(code = ""): Locale {
 }
 
 export const categories = ["scam", "solicitation", "repeat", "invite"] as const;
-export const sanctions = ["mute1h", "mute24h", "eject", "ban"] as const;
+const bulkSanctions = ["delete_all_and_eject", "delete_all_and_ban"] as const;
+export const sanctions = [
+  "delete_and_mute_1h",
+  "delete_and_mute_24h",
+  ...bulkSanctions,
+] as const;
+export type BulkAction = "delete_all" | (typeof bulkSanctions)[number];
+export function isBulkAction(action: unknown): action is BulkAction {
+  return (
+    action === "delete_all" || bulkSanctions.some((option) => option === action)
+  );
+}
 export type Sanction = (typeof sanctions)[number];
 export const actions = [
   "adaptive",
   "log",
   "review",
-  "remove",
+  "delete",
+  "delete_all",
   ...sanctions,
 ] as const;
 export type Decision = Exclude<(typeof actions)[number], "adaptive">;
+export type ReviewAction = "allowed" | "delete" | "delete_all" | Sanction;
 export function isSanction(action: unknown): action is Sanction {
   return sanctions.some((option) => option === action);
 }
@@ -31,7 +44,6 @@ export interface Activity {
 }
 export interface Recommendation {
   choice: Decision;
-  probability: number;
   context: boolean;
   avatar: boolean;
 }
@@ -55,7 +67,6 @@ export interface Branch {
   rules: Rules;
   version: number;
   supergroup: number;
-  threshold: number;
   observe: number;
 }
 
@@ -86,14 +97,15 @@ export interface Incident {
     | "scam"
     | "solicitation"
     | "uncertain";
-  risk: number | null;
   status:
     | "pending"
     | "allowed"
     | "deleted"
+    | "purged"
     | "logged"
     | "wouldReview"
     | "wouldDelete"
+    | "wouldDeleteAll"
     | "wouldBoth"
     | "wouldMute1h"
     | "wouldMute24h"
@@ -102,23 +114,16 @@ export interface Incident {
 }
 
 export interface Desk {
+  canRestrict: boolean;
   branch: Branch;
   incidents: Incident[];
   history: Incident[];
   pending: number;
   spent: number;
   unconfirmed?: boolean;
+  emptyPurge?: boolean;
 }
 
-export const defaultThreshold = 95;
-export function validThreshold(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    value >= 0 &&
-    value <= 100 &&
-    Number.isInteger(value * 10)
-  );
-}
 export const dailyLimit = 9500;
 const english = {
   welcome: "Run /judgment in your group to open moderation settings.",

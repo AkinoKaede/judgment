@@ -9,8 +9,8 @@ import {
   memberships,
   posts,
 } from "./schema.ts";
-import { isSanction } from "../shared.ts";
-import { settings } from "./kuroko.ts";
+import { isBulkAction, isSanction } from "../shared.ts";
+import { deleteAll, settings } from "./kuroko.ts";
 import { leave, membershipChanged, trackMember } from "./membership.ts";
 import { desk, patrol, resolve } from "./branch.ts";
 import { checkpoint, startCheck } from "./checkpoint.ts";
@@ -26,6 +26,43 @@ import {
 } from "./telegram.ts";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+// Earlier Mini Apps sent a member action alongside the message decision.
+function deskAction(action: string, sanction: unknown) {
+  if (sanction === undefined) {
+    if (action === "deleted") return "delete";
+    if (
+      action === "open" ||
+      action === "settings" ||
+      action === "allowed" ||
+      action === "delete" ||
+      action === "delete_all" ||
+      isSanction(action)
+    )
+      return action;
+    throw new Failure(400);
+  }
+  if (action !== "deleted" && action !== "delete_all") throw new Failure(400);
+  if (
+    action === "delete_all" &&
+    sanction !== "eject" &&
+    !isBulkAction(sanction)
+  )
+    throw new Failure(400);
+  switch (sanction) {
+    case "mute1h":
+      return "delete_and_mute_1h";
+    case "mute24h":
+      return "delete_and_mute_24h";
+    case "eject":
+      return "delete_all_and_eject";
+    case "ban":
+      return "delete_all_and_ban";
+    default:
+      if (!isSanction(sanction)) throw new Failure(400);
+      return sanction;
+  }
+}
 
 async function submit(request: Request, env: Env, path: string) {
   if (!env.BOT_TOKEN || !env.PUBLIC_ORIGIN) throw new Failure(503);
@@ -52,9 +89,14 @@ async function submit(request: Request, env: Env, path: string) {
     if (join && !(await groupAllowed(env, join.chat.id))) return { ok: true };
     if (
       msg &&
-      (msg.chat.type === "private"
-        ? !listed(env.ADMIN_IDS, msg.from?.id ?? 0)
-        : !(await groupAllowed(env, msg.chat.id)))
+      msg.chat.type !== "private" &&
+      !(await groupAllowed(env, msg.chat.id))
+    )
+      return { ok: true };
+    if (
+      msg?.chat.type === "private" &&
+      !listed(env.ADMIN_IDS, msg.from?.id ?? 0) &&
+      !/^\/start\s+desk_\d+$/.test(msg.text?.trim() ?? "")
     )
       return { ok: true };
     try {
@@ -76,38 +118,50 @@ async function submit(request: Request, env: Env, path: string) {
     throw new Failure(413);
   const data = await request.json<Record<string, unknown>>();
   const auth = await identity(text(data.initData), env.BOT_TOKEN);
-  const action = text(data.action);
   if (path === "/api/checkpoint") {
+    const action = text(data.action);
     if (!["open", "verify", "queue"].includes(action)) throw new Failure(400);
     return checkpoint(env, auth, text(data.ticket), action, text(data.token));
   }
   const chat = Number(data.chat);
   const canRestrict = await requireAdmin(env, chat, auth.user.id);
+  const action = deskAction(text(data.action), data.sanction);
+  if (isSanction(action) && !canRestrict) throw new Failure(412);
   let unconfirmed = false;
-  if (action === "allowed" || action === "deleted") {
-    const sanction = data.sanction;
-    if (sanction !== undefined) {
-      if (
-        !isSanction(sanction) ||
-        action !== "deleted" ||
-        typeof data.version !== "number"
-      )
-        throw new Failure(400);
-      if (!canRestrict) throw new Failure(412);
-    }
+  let emptyPurge = false;
+  if (isBulkAction(action)) {
+    if (
+      !Number.isSafeInteger(data.message) ||
+      !Number.isSafeInteger(data.revision) ||
+      !Number.isSafeInteger(data.version)
+    )
+      throw new Failure(400);
+    const result = await deleteAll(
+      env,
+      chat,
+      Number(data.message),
+      Number(data.revision),
+      Number(data.version),
+      action,
+    );
+    emptyPurge = result === "empty";
+    unconfirmed = result === "unconfirmed";
+  } else if (action === "settings") {
+    await settings(env, chat, canRestrict, data);
+  } else if (action !== "open") {
+    const sanction = isSanction(action) ? action : undefined;
+    if (sanction && !Number.isSafeInteger(data.version)) throw new Failure(400);
     unconfirmed = !(await resolve(
       env,
       chat,
       Number(data.message),
       Number(data.revision),
-      action,
+      action === "allowed" ? "allowed" : "deleted",
       sanction ? Number(data.version) : undefined,
       sanction,
     ));
-  } else if (action === "settings") {
-    await settings(env, chat, canRestrict, data);
-  } else if (action !== "open") throw new Failure(400);
-  return { ...(await desk(env, chat)), unconfirmed };
+  }
+  return { ...(await desk(env, chat, canRestrict)), unconfirmed, emptyPurge };
 }
 
 export default {

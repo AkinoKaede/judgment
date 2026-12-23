@@ -46,19 +46,23 @@ Open the local address in a browser to see a sample group, or add `/?ticket=test
 
 4. From an account in `ADMIN_IDS`, add the bot to your group. It leaves if anyone else adds it. Allow it to approve join requests, delete messages and restrict members.
 5. Turn on join requests and select the bot as the guard bot in Telegram.
-6. Send `/judgment` in the group to open the Mini App.
+6. Send `/judgment` in the group to open the Mini App. Group owners and admins with permission to delete messages can review and delete posts. Restricting members and changing supergroup settings also require permission to restrict members. Judgment checks Telegram permissions on each request.
 
 ## Moderation
 
-**Enforce** applies your rules to new messages. **Observe** only records what would have happened. Each rule can log a message, send it to review or delete it. Supergroups can also mute, remove or ban the sender.
+**Enforce** applies your rules to new messages. **Observe** only records what would have happened. Each rule can log a message, send it to review, delete it (`delete`) or clear the sender’s messages (`delete_all`). Supergroups can also delete the post and mute the sender (`delete_and_mute_1h` or `delete_and_mute_24h`), clear their messages and remove them (`delete_all_and_eject`), or clear their messages and permanently ban them (`delete_all_and_ban`).
 
-Rules default to **AI Decision**, which acts only when AI confidence meets your threshold (95% by default). Without an AI result, it deletes only clear scams. AI can ban a member for a scam only if confidence reaches at least 99% and an admin has deleted one of that member’s messages in the past 7 days.
+**Delete All Messages** is available from Review and History. Judgment clears the member’s messages recorded in this group less than 48 hours ago, in batches. Both removal and permanent bans wait for cleanup to succeed. Removed members can rejoin. A permanent ban also requests message revocation through Telegram and prevents rejoining until an admin lifts the ban. [Telegram Bot API limits](https://core.telegram.org/bots/api#deletemessages)
+
+Rules default to **AI Decision**. After classifying a post as fraud or promotion, the model independently chooses an action. A scam classification and a ban recommendation can trigger a permanent ban on a first offense. Other ban recommendations go to review. Without an AI result, AI Decision deletes only clear local fraud matches.
 
 AI use is capped at an estimated 9,500 Neurons per day across all groups.
 
 ## Privacy
 
-Admins control AI moderation for the group. When enabled, Cloudflare Workers AI checks messages, photos and stickers. If a message meets the confidence threshold for AI Decision, the model also considers the sender’s name, username, bio, visible profile photo, time in the group and 7 days of message counts and moderation history. Moderation records are deleted after about 7 days.
+Admins control AI moderation for the group. Judgment skips AI checks for admins and active members with at least 10 prior messages across 3 UTC dates in this group over the past 7 days and no recorded deletions or pending reviews in that period. If the join date is known, membership must also be at least 72 hours old. Local moderation rules still apply to active members.
+
+When enabled, Cloudflare Workers AI checks eligible text, photos and stickers. For an AI Decision, the model also considers the sender’s name, username, bio, visible profile photo, time in the group and 7 days of message counts and moderation history. Judgment retains message identifiers, timestamps and moderation records for about 7 days.
 
 ## Development
 
