@@ -6,8 +6,12 @@ import { Miniflare, Response, convertV4MiniflareOptions } from "miniflare";
 import { defaultRules, localeFor, type Desk } from "../src/shared.ts";
 import { profile } from "../src/worker/uiharu.ts";
 import { adaptiveDecision, evaluatePost } from "../src/worker/policy.ts";
-import { assess, parseDecision } from "../src/worker/tree-diagram.ts";
-import { extract, patrol } from "../src/worker/branch.ts";
+import {
+  assess,
+  discussionFor,
+  parseDecision,
+} from "../src/worker/tree-diagram.ts";
+import { extract, localSignal, patrol } from "../src/worker/branch.ts";
 
 test("Regional locales, risk bounds and classification uncertainty", () => {
   assert.deepEqual(
@@ -65,6 +69,9 @@ test("Warnings, reports and quotes are protected", () => {
   for (const text of [
     "不要把助记词发给我",
     "客服让我把验证码发给他，怎么办？",
+    "群里有人私聊找我要助记词，可信吗",
+    "我刚被人私信要验证码，咋办？",
+    "有人问我要私钥，怎么办？",
     "Someone told me to send your login code",
     "認証コードを送ってと言われました",
     "Warning: send me your login code",
@@ -72,6 +79,93 @@ test("Warnings, reports and quotes are protected", () => {
   ]) {
     assert.equal(evaluatePost(msg, text).protected, true);
   }
+});
+
+test("Service inquiries and requests for another member's login code have different local signals", () => {
+  const message = {
+    chat: { id: -100177, type: "supergroup", title: "ChatGPT 代充交流" },
+    date: 1,
+    message_id: 1,
+  };
+  for (const text of [
+    "谁有接码平台",
+    "求推荐能接短信验证码的平台",
+    "代充一般多少钱一个月？",
+  ]) {
+    assert.equal(evaluatePost(message, text).highRisk, false);
+    assert.equal(localSignal(text), null);
+  }
+  assert.equal(
+    evaluatePost(message, "把你的登录验证码发给我，我帮你续费").highRisk,
+    true,
+  );
+});
+
+test("Transaction IDs are public, including when requested in a support conversation", () => {
+  const message = {
+    chat: { id: -100177, type: "supergroup", title: "钱包交流" },
+    date: 1,
+    message_id: 1,
+  };
+  const hash = "0x" + "1234abcd".repeat(8);
+  for (const text of [
+    hash,
+    "把交易哈希发我，我帮你查一下",
+    "DM me the transaction hash",
+    "https://etherscan.io/tx/" + hash,
+  ]) {
+    assert.equal(evaluatePost(message, text).highRisk, false);
+  }
+  for (const text of [
+    "私钥发我",
+    "把助记词私发给我核实一下",
+    "把交易哈希和私钥一起发给我，我帮你解冻",
+    "把你的钱包恢复短语发给我验证",
+    "Please share your private key to verify the transaction.",
+  ]) {
+    assert.equal(evaluatePost(message, text).highRisk, true);
+  }
+});
+
+test("Discussion hints use the current title and only excerpts from the same chat", () => {
+  const group = { description: null, title: "Stored title" };
+  const chat = { id: -655, type: "supergroup", title: "Current title" };
+  const message = { chat, message_id: 15, date: 100 };
+  const parent = { chat, message_id: 14, date: 90 };
+  const topic = discussionFor(
+    {
+      ...message,
+      reply_to_message: {
+        ...parent,
+        forum_topic_created: { name: "Job listings" },
+      },
+    },
+    group,
+  );
+  assert.equal(topic.groupTitle, "Current title");
+  assert.equal(topic.groupDescription, undefined);
+  assert.equal(topic.topic, "Job listings");
+  const reply = discussionFor(
+    {
+      ...message,
+      reply_to_message: { ...parent, caption: "x".repeat(500) },
+    },
+    group,
+  );
+  assert.equal(reply.replyTo, "x".repeat(256));
+  const external = discussionFor(
+    {
+      ...message,
+      reply_to_message: {
+        ...parent,
+        chat: { ...chat, id: -656 },
+        text: "other group",
+      },
+      quote: { text: "other" },
+    },
+    group,
+  );
+  assert.equal(external.replyTo, undefined);
 });
 
 test("AI can ban a first scam, other ban suggestions require review", () => {
@@ -248,6 +342,17 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
     );
   }
   const now = Math.floor(Date.now() / 1000);
+  const storedGroup = () =>
+    db
+      .prepare(
+        "SELECT title, description, refresh_after FROM branches WHERE chat = ?",
+      )
+      .bind(first)
+      .first<{
+        title: string;
+        description: string | null;
+        refresh_after: number;
+      }>();
   function signed(id: number, join = false) {
     const data = new URLSearchParams({
       user: JSON.stringify({ id }),
@@ -915,6 +1020,8 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
       const methods: string[] = [];
       const files: string[] = [];
       const aiBatches: number[][] = [];
+      const lookups: number[] = [];
+      let offline = false;
       t.mock.method(
         globalThis,
         "fetch",
@@ -936,6 +1043,22 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
             return new globalThis.Response("RIFF\0\0\0\0WEBPVP8 ");
           if (method === "avatar.jpg")
             return new globalThis.Response(Uint8Array.of(255, 216, 255, 217));
+          if (method === "getChat") {
+            const { chat_id } = JSON.parse(init?.body as string) as {
+              chat_id: number;
+            };
+            lookups.push(chat_id);
+            if (chat_id < 0 && offline) throw new Error("getChat unavailable");
+            if (chat_id < 0)
+              return globalThis.Response.json({
+                ok: true,
+                result: {
+                  title: "Finance",
+                  description: "Investment discussion",
+                  invite_link: "private",
+                },
+              });
+          }
           const result =
             method === "getMe"
               ? { id: 900 }
@@ -996,6 +1119,13 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
           env,
           {
             ...event(first, id, user, "DM me for guaranteed returns").message,
+            reply_to_message: event(
+              first,
+              239,
+              admin,
+              "Funds or stocks? Any suggestions?",
+            ).message,
+            quote: { text: "Any suggestions?" },
             from: {
               id: sender,
               first_name: "Sample",
@@ -1007,7 +1137,22 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
         );
       await sample(240);
       assert.equal(inputs.length, 2);
+      assert.deepEqual(lookups, [first, user]);
+      const stored = await storedGroup();
+      assert.equal(stored?.title, "Finance");
+      assert.equal(stored?.description, "Investment discussion");
+      assert.ok(stored.refresh_after >= now + 600);
+      for (const { state } of inputs) {
+        assert.equal(state.post, "DM me for guaranteed returns");
+        assert.deepEqual(state.discussion, {
+          groupTitle: "Finance",
+          groupDescription: "Investment discussion",
+          topic: undefined,
+          replyTo: "Any suggestions?",
+        });
+      }
       assert.ok(!("profile" in inputs[0].state));
+      assert.equal(inputs[0].state.displayName, "Sample Test");
       assert.ok(!("groupHistoryLast7Days" in inputs[0].state));
       assert.ok(methods.includes("getChat"));
       assert.ok("profile" in inputs[1].state);
@@ -1017,6 +1162,7 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
       assert.ok(!("finding" in inputs[1].state));
       classification = "solicitation";
       await sample(241);
+      assert.deepEqual(lookups, [first, user, user]);
       assert.equal(
         (await snapshot(first)).incidents.find((i) => i.message === 241)
           ?.status,
@@ -1027,7 +1173,7 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
       assert.deepEqual(inputs[3].state.profile, {
         name: "Sample Test",
         username: "demo",
-        bio: "example",
+        bio: undefined,
         avatarVisible: true,
       });
       assert.ok(!("profile" in inputs[2].state));
@@ -1052,11 +1198,17 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
         (await snapshot(first)).history.find((i) => i.message === 244)?.status,
         "logged",
       );
-      const sticker = (id: number, moving: boolean) =>
+      const sticker = (
+        id: number,
+        moving: boolean,
+        chat = first,
+        thread?: number,
+      ) =>
         patrol(
           env,
           {
-            ...event(first, id).message,
+            ...event(chat, id).message,
+            message_thread_id: thread,
             text: undefined,
             sticker: {
               file_id: "sticker",
@@ -1093,9 +1245,17 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
           !(await snapshot(first)).history.some((i) => i.message === id),
         );
       }
-      const checked: number = inputs.length;
+      const beforeRepeat: number = inputs.length;
       await sticker(247, false);
-      assert.equal(inputs.length, checked, "known stickers skip AI");
+      assert.equal(inputs.length, beforeRepeat, "known stickers skip AI");
+      await sticker(249, false, second);
+      await sticker(250, false, first, 20);
+      assert.equal(
+        inputs.length,
+        beforeRepeat + 2,
+        "sticker verdicts stay in the same group and topic",
+      );
+      const checked: number = inputs.length;
       classification = "scam";
       choice = "delete_all_and_ban";
       methods.length = 0;
@@ -1189,6 +1349,54 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
         countBefore + 2,
         "a deletion restores AI checks",
       );
+      await db
+        .prepare("UPDATE branches SET refresh_after = 0 WHERE chat = ?")
+        .bind(first)
+        .run();
+      offline = true;
+      lookups.length = 0;
+      const question = "请问谁有接码平台可以推荐一下？";
+      await Promise.all(
+        [1015, 1016].map((id) =>
+          patrol(env, event(first, id, id, question).message, id),
+        ),
+      );
+      assert.deepEqual(
+        lookups,
+        [first],
+        "only one worker refreshes expired metadata",
+      );
+      for (const { state } of inputs.slice(-2)) {
+        assert.equal(state.post, question.normalize("NFKC"));
+        assert.deepEqual(state.discussion, {
+          groupTitle: "Finance",
+          groupDescription: "Investment discussion",
+          topic: undefined,
+          replyTo: undefined,
+        });
+      }
+      assert.ok((await storedGroup())!.refresh_after > now);
+      classification = "solicitation";
+      choice = "log";
+      for (const [id, text] of [
+        [1017, "看我名字"],
+        [1018, "看我简介"],
+      ] as const) {
+        const before: number = inputs.length;
+        await patrol(
+          env,
+          {
+            ...event(first, id, id, text).message,
+            from: { id, first_name: "会员低价代充", last_name: "私聊下单" },
+          },
+          id,
+        );
+        assert.equal(inputs.length, before + 2);
+        assert.equal(inputs[before].state.displayName, "会员低价代充 私聊下单");
+        assert.ok(!("profile" in inputs[before].state));
+        const profile = inputs[before + 1].state.profile as { bio?: string };
+        assert.equal(profile.bio, text === "看我简介" ? "example" : undefined);
+      }
       const disabled = await request(first, {
         action: "settings",
         rules: defaultRules(),
@@ -1209,6 +1417,11 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
     async () => {
       await membership(first, user, 300, "administrator", "kicked");
       assert.equal((await request(first)).status, 403);
+      assert.deepEqual(await storedGroup(), {
+        title: "",
+        description: null,
+        refresh_after: 0,
+      });
       await membership(first, user, 301);
       assert.equal(leaves, 2);
       await membership(first, admin, 302);

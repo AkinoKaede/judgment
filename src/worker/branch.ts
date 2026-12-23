@@ -9,14 +9,21 @@ import {
   type Incident,
   type Rules,
 } from "../shared.ts";
-import { adaptiveDecision, evaluatePost } from "./policy.ts";
+import { adaptiveDecision, evaluatePost, needsShortCheck } from "./policy.ts";
 import { drizzle } from "drizzle-orm/d1";
 import { and, count, desc, eq, exists, gte, lt, ne, sql } from "drizzle-orm";
 import { branches, budget, deliveries, incidents, posts } from "./schema.ts";
 import { applySanction, deleteAll } from "./kuroko.ts";
 import { activityFor } from "./activity.ts";
 import { profile } from "./uiharu.ts";
-import { assess, knownHarmless, picture, recommend } from "./tree-diagram.ts";
+import {
+  assess,
+  discussionFor,
+  knownHarmless,
+  picture,
+  recommend,
+  type Discussion,
+} from "./tree-diagram.ts";
 import {
   digest,
   Failure,
@@ -143,6 +150,52 @@ async function copies(env: Env, msg: Message, key: string) {
   return insert.length ? totals[0].hits : 0;
 }
 
+async function groupDetails(
+  env: Env,
+  chat: Message["chat"],
+  group: Pick<
+    typeof branches.$inferSelect,
+    "title" | "description" | "refreshAfter" | "revision"
+  >,
+) {
+  const time = now();
+  if (group.refreshAfter > time) return group;
+
+  // One worker refreshes the group. Others can use the previous description.
+  // The short lease also backs off retries if Telegram is unavailable.
+  const db = drizzle(env.DB);
+  const active = and(
+    eq(branches.chat, chat.id),
+    eq(branches.membership, "active"),
+    eq(branches.revision, group.revision),
+    eq(branches.ai, 1),
+  );
+  const lease = time + 30;
+  const claimed = await db
+    .update(branches)
+    .set({ refreshAfter: lease })
+    .where(and(active, eq(branches.refreshAfter, group.refreshAfter)))
+    .returning({ chat: branches.chat })
+    .get();
+  if (!claimed) return group;
+
+  const info = await telegram<{ title?: string; description?: string }>(
+    env,
+    "getChat",
+    { chat_id: chat.id },
+    1500,
+  );
+  const details = {
+    title: info.title?.trim() || chat.title?.trim() || group.title,
+    description: info.description?.trim().slice(0, 256) || null,
+  };
+  await db
+    .update(branches)
+    .set({ ...details, refreshAfter: time + 600 })
+    .where(and(active, eq(branches.refreshAfter, lease)));
+  return details;
+}
+
 export async function patrol(env: Env, msg: Message, revision: number) {
   const sender = msg.from;
   if (
@@ -215,9 +268,20 @@ export async function patrol(env: Env, msg: Message, revision: number) {
       if (cleared) return;
     }
   }
-  if (!msg.edit_date && !visual && !hint && text.length < 8) return;
+  if (
+    !msg.edit_date &&
+    !visual &&
+    !hint &&
+    text.length < 8 &&
+    !needsShortCheck(text)
+  )
+    return;
   const config = await db
     .select({
+      title: branches.title,
+      description: branches.description,
+      refreshAfter: branches.refreshAfter,
+      revision: branches.revision,
       ai: branches.ai,
       observe: branches.observe,
       rules: branches.rules,
@@ -248,6 +312,7 @@ export async function patrol(env: Env, msg: Message, revision: number) {
     !knownHarmless(msg),
   );
   let image: string | undefined;
+  let discussion: Discussion | undefined;
   let activity: Incident["activity"] = null;
   if (candidate || signal) {
     const history = await activityFor(env, chat, sender.id, msg.message_id);
@@ -257,8 +322,13 @@ export async function patrol(env: Env, msg: Message, revision: number) {
     const role = await member(env, chat, sender.id);
     if (role.status === "creator" || role.status === "administrator") return;
     if (analyze) {
-      image = await picture(env, msg).catch(() => undefined);
-      const intent = await assess(env, msg, text, image);
+      const [media, group] = await Promise.all([
+        picture(env, msg).catch(() => undefined),
+        groupDetails(env, msg.chat, config).catch(() => config),
+      ]);
+      image = media;
+      discussion = discussionFor(msg, group);
+      const intent = await assess(env, msg, text, image, discussion);
       if (intent === "scam" || intent === "solicitation") {
         signal = intent;
         classified = true;
@@ -302,7 +372,14 @@ export async function patrol(env: Env, msg: Message, revision: number) {
           )
           .get();
         if (active)
-          recommendation = await recommend(env, msg, text, activity, image);
+          recommendation = await recommend(
+            env,
+            msg,
+            text,
+            activity,
+            image,
+            discussion,
+          );
       }
       action = adaptiveDecision(
         signal,

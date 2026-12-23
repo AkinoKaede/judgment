@@ -81,6 +81,8 @@ export async function membershipChanged(
   const values: typeof branches.$inferInsert = {
     chat: chat.id,
     title: allowed ? (chat.title ?? "Judgment") : "",
+    description: null,
+    refreshAfter: 0,
     inviter: allowed ? from.id : null,
     membership: status,
     changed_at: date,

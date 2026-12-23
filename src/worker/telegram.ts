@@ -41,6 +41,11 @@ export interface Message {
   date: number;
   edit_date?: number;
   message_id: number;
+  message_thread_id?: number;
+  reply_to_message?: Message;
+  quote?: { text: string };
+  forum_topic_created?: { name: string };
+  forum_topic_edited?: { name?: string };
   text?: string;
   caption?: string;
   entities?: Entity[];
@@ -91,6 +96,7 @@ export async function telegram<T = boolean>(
   env: Env,
   method: string,
   body: object,
+  timeoutMs = 5500,
 ): Promise<T> {
   const result = await fetch(
     `https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,
@@ -98,7 +104,7 @@ export async function telegram<T = boolean>(
       method: "POST",
       body: JSON.stringify(body),
       headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(5500),
+      signal: AbortSignal.timeout(timeoutMs),
     },
   );
   const data = await result.json<{

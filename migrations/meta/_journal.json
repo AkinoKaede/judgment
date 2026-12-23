@@ -64,6 +64,13 @@
       "when": 1797997392699,
       "tag": "0008_rename_moderation_actions",
       "breakpoints": false
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1798004230968,
+      "tag": "0009_group_description",
+      "breakpoints": false
     }
   ]
 }

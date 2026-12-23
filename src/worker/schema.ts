@@ -14,6 +14,8 @@ export const branches = sqliteTable(
   {
     chat: integer().primaryKey(),
     title: text().notNull(),
+    description: text(),
+    refreshAfter: integer("refresh_after").notNull().default(0),
     inviter: integer(),
     membership: text({ enum: ["active", "leaving", "left"] })
       .notNull()

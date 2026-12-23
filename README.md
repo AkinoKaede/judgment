@@ -62,7 +62,11 @@ AI use is capped at an estimated 9,500 Neurons per day across all groups.
 
 Admins control AI moderation for the group. Judgment skips AI checks for admins and active members with at least 10 prior messages across 3 UTC dates in this group over the past 7 days and no recorded deletions or pending reviews in that period. If the join date is known, membership must also be at least 72 hours old. Local moderation rules still apply to active members.
 
-When enabled, Cloudflare Workers AI checks eligible text, photos and stickers. For an AI Decision, the model also considers the sender’s name, username, bio, visible profile photo, time in the group and 7 days of message counts and moderation history. Judgment retains message identifiers, timestamps and moderation records for about 7 days.
+When enabled, Cloudflare Workers AI checks eligible text, photos and stickers, using thumbnails for animated and video stickers. Both AI checks can use the sender’s display name, group title, description, topic name and a same-group reply excerpt. Judgment prefers the selected quote and uses the excerpt only for the current check. Descriptions and excerpts are limited to 256 characters each.
+
+Judgment stores the group title and description in D1 and clears them when the bot leaves. The first eligible AI check after 10 minutes refreshes the group information. If Telegram is unavailable, Judgment uses the last known details and can retry after 30 seconds.
+
+For an AI Decision, the model also considers the sender’s username, visible profile photo, time in the group and 7 days of message counts and moderation history. Judgment includes the bio only when the message mentions a profile. Judgment retains message identifiers, timestamps and moderation records for about 7 days.
 
 ## Development
 
