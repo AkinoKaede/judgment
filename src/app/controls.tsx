@@ -13,6 +13,7 @@ import {
   actions,
   categories,
   dailyLimit,
+  isBulkAction,
   isSanction,
   type Branch,
   type Desk,
@@ -51,6 +52,7 @@ export function Controls({
     if (dirty) document.activeElement?.scrollIntoView({ block: "nearest" });
   }, [dirty]);
   const chosen = Object.values(branch.rules);
+  const adaptive = chosen.includes("adaptive");
   const usage = Math.min(1, data.spent / dailyLimit);
   return (
     <form
@@ -61,7 +63,7 @@ export function Controls({
       }}
     >
       {readOnly && <p className={`px-4 ${footnote}`}>{t("readOnly")}</p>}
-      <fieldset aria-describedby={`${id}-mode`}>
+      <fieldset aria-describedby={branch.observe ? `${id}-mode` : undefined}>
         <legend className={`mb-2 px-4 ${heading}`}>{t("mode")}</legend>
         <div className="grid h-11 grid-cols-2 rounded-xl bg-muted p-1">
           {(["enforce", "observe"] as const).map((mode) => (
@@ -83,9 +85,11 @@ export function Controls({
             </label>
           ))}
         </div>
-        <p id={`${id}-mode`} className={`mt-2 px-4 ${footnote}`}>
-          {t(branch.observe ? "observeInfo" : "enforceInfo")}
-        </p>
+        {!!branch.observe && (
+          <p id={`${id}-mode`} className={`mt-2 px-4 ${footnote}`}>
+            {t("observeInfo")}
+          </p>
+        )}
       </fieldset>
 
       <section>
@@ -128,36 +132,36 @@ export function Controls({
             </div>
           ))}
         </div>
-        <div className={`mt-2 space-y-2 px-4 ${footnote}`}>
-          <p>{t(branch.supergroup ? "ruleInfo" : "basicRuleInfo")}</p>
-          {!!branch.supergroup && chosen.includes("adaptive") && (
-            <p>{t("adaptiveInfo")}</p>
-          )}
+        <div className={`mt-2 space-y-2 px-4 empty:hidden ${footnote}`}>
+          {!branch.observe &&
+            !!branch.ai &&
+            !!branch.supergroup &&
+            branch.rules.scam === "adaptive" && <p>{t("adaptiveBan")}</p>}
+          {chosen.some(isBulkAction) && <p>{t("purgeInfo")}</p>}
+          {chosen.includes("delete_all_and_eject") && <p>{t("ejectInfo")}</p>}
           {chosen.includes("delete_all_and_ban") && (
             <p className="text-red-700 dark:text-red-300">{t("banInfo")}</p>
           )}
         </div>
       </section>
 
-      <section>
-        <h2 className={`mb-2 px-4 ${heading}`}>{t("ai")}</h2>
-        <div className="divide-y rounded-[20px] bg-card px-4">
-          <label className="flex min-h-14 items-center justify-between gap-4 py-3">
-            <span>
-              {t("aiSwitch")}
-              <span className={`mt-0.5 block ${footnote}`}>{t("details")}</span>
+      <label className="flex min-h-14 items-center justify-between gap-4 rounded-[20px] bg-card px-4 py-3">
+        <span>
+          {t("ai")}
+          {adaptive && (
+            <span id={`${id}-ai`} className={`mt-0.5 block ${footnote}`}>
+              {t(branch.ai ? "details" : "aiFallback")}
             </span>
-            <Switch
-              disabled={readOnly}
-              checked={!!branch.ai}
-              aria-label={t("aiSwitch")}
-              onCheckedChange={(next) =>
-                setBranch({ ...branch, ai: Number(next) })
-              }
-            />
-          </label>
-        </div>
-      </section>
+          )}
+        </span>
+        <Switch
+          disabled={readOnly}
+          checked={!!branch.ai}
+          aria-label={t("ai")}
+          aria-describedby={adaptive ? `${id}-ai` : undefined}
+          onCheckedChange={(next) => setBranch({ ...branch, ai: Number(next) })}
+        />
+      </label>
 
       <section className="px-4">
         <div className="mb-3 flex items-baseline justify-between gap-4">

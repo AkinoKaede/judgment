@@ -39,13 +39,13 @@ const avatars = [
 
 type Choice = Exclude<ReviewAction, "allowed">;
 type Decide = (action: ReviewAction) => void;
-const consequences: Record<Choice, Label> = {
-  delete: "deleteInfo",
-  delete_all: "purgeInfo",
-  delete_and_mute_1h: "muteInfo",
-  delete_and_mute_24h: "muteInfo",
-  delete_all_and_eject: "ejectInfo",
-  delete_all_and_ban: "banInfo",
+const consequences: Record<Choice, Label[]> = {
+  delete: ["deleteInfo"],
+  delete_all: ["purgeInfo"],
+  delete_and_mute_1h: ["muteInfo"],
+  delete_and_mute_24h: ["muteInfo"],
+  delete_all_and_eject: ["purgeInfo", "ejectInfo"],
+  delete_all_and_ban: ["purgeInfo", "banInfo"],
 };
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -151,12 +151,16 @@ function DeleteDialog({
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>
-            {t(choice === "delete" ? "deleteTitle" : choice)}
+          <AlertDialogTitle className="wrap-anywhere">
+            <span className="sr-only">{t(choice)} </span>
+            <bdi>{author}</bdi>
           </AlertDialogTitle>
           <AlertDialogDescription className="wrap-anywhere">
-            <bdi className="block font-medium text-foreground">{author}</bdi>
-            {t(consequences[choice])}
+            {consequences[choice].map((key) => (
+              <span key={key} className="block">
+                {t(key)}
+              </span>
+            ))}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {pending && (

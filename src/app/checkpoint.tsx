@@ -140,11 +140,6 @@ export function Checkpoint({
           <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">
             {title}
           </h1>
-          {entry.status !== "approved" && (
-            <p className="text-sm text-muted-foreground">
-              {t(done ? "queuedInfo" : "joinInfo")}
-            </p>
-          )}
           {preview && (
             <small className="block text-muted-foreground">
               {t("preview")}
