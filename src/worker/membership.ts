@@ -3,7 +3,6 @@ import { drizzle } from "drizzle-orm/d1";
 import { and, eq, exists, lt, lte, ne, or } from "drizzle-orm";
 import {
   branches,
-  consents,
   deliveries,
   incidents,
   passes,
@@ -32,7 +31,7 @@ export async function trackMember(
   const member = next.user.id;
   const joined = present(next) ? date : null;
   const db = drizzle(env.DB);
-  const record = db
+  await db
     .insert(memberships)
     .values({ chat: chat.id, member, joined, changed: date, revision })
     .onConflictDoUpdate({
@@ -43,32 +42,6 @@ export async function trackMember(
         and(eq(memberships.changed, date), lt(memberships.revision, revision)),
       ),
     });
-  if (joined !== null) {
-    await record;
-    return;
-  }
-  await db.batch([
-    record,
-    db.delete(consents).where(
-      and(
-        eq(consents.chat, chat.id),
-        eq(consents.member, member),
-        lte(consents.granted, date),
-        exists(
-          db
-            .select({ member: memberships.member })
-            .from(memberships)
-            .where(
-              and(
-                eq(memberships.chat, chat.id),
-                eq(memberships.member, member),
-                eq(memberships.revision, revision),
-              ),
-            ),
-        ),
-      ),
-    ),
-  ]);
 }
 
 export async function leave(env: Env, chat: number, revision: number) {
@@ -149,7 +122,6 @@ export async function membershipChanged(
     await db.batch([
       record,
       db.delete(passes).where(and(eq(passes.chat, chat.id), left)),
-      db.delete(consents).where(and(eq(consents.chat, chat.id), left)),
       db.delete(memberships).where(and(eq(memberships.chat, chat.id), left)),
       db.delete(posts).where(and(eq(posts.chat, chat.id), left)),
       db.delete(deliveries).where(and(eq(deliveries.chat, chat.id), left)),

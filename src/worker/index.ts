@@ -79,15 +79,7 @@ async function submit(request: Request, env: Env, path: string) {
   const action = text(data.action);
   if (path === "/api/checkpoint") {
     if (!["open", "verify", "queue"].includes(action)) throw new Failure(400);
-    return checkpoint(
-      env,
-      auth,
-      text(data.ticket),
-      action,
-      text(data.token),
-      data.consent === true,
-      data.profile === true,
-    );
+    return checkpoint(env, auth, text(data.ticket), action, text(data.token));
   }
   const chat = Number(data.chat);
   const canRestrict = await requireAdmin(env, chat, auth.user.id);

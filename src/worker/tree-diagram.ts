@@ -256,7 +256,7 @@ export async function recommend(
   message: Message,
   text: string,
   finding: Finding,
-  activity: Activity | null,
+  activity: Activity,
   image?: string,
 ): Promise<Recommendation | null> {
   if (!env.AI || !message.from || (attachment(message) && !image && !text))
@@ -272,34 +272,32 @@ export async function recommend(
       images.push(image);
       imageOrder.push("post");
     }
-    if (activity) {
-      const user = message.from;
-      const details = await telegram<{
-        bio?: string;
-        photo?: { small_file_id: string };
-      }>(env, "getChat", { chat_id: user.id }).catch(() => null);
-      const fileId = details?.photo?.small_file_id;
-      const avatar = fileId
-        ? await download(env, fileId).catch(() => undefined)
-        : undefined;
-      if (avatar) {
-        images.push(avatar);
-        imageOrder.push("avatar");
-      }
-      state.profile = {
-        name: [user.first_name, user.last_name]
-          .filter(Boolean)
-          .join(" ")
-          .slice(0, 128),
-        username: user.username,
-        bio: details?.bio?.slice(0, 256),
-        avatarVisible: fileId ? true : null,
-      };
-      const { joined, ...week } = activity;
-      state.groupHistoryLast7Days = week;
-      state.membershipMinutes =
-        joined === null ? null : Math.max(0, Math.floor((now() - joined) / 60));
+    const user = message.from;
+    const details = await telegram<{
+      bio?: string;
+      photo?: { small_file_id: string };
+    }>(env, "getChat", { chat_id: user.id }).catch(() => null);
+    const fileId = details?.photo?.small_file_id;
+    const avatar = fileId
+      ? await download(env, fileId).catch(() => undefined)
+      : undefined;
+    if (avatar) {
+      images.push(avatar);
+      imageOrder.push("avatar");
     }
+    state.profile = {
+      name: [user.first_name, user.last_name]
+        .filter(Boolean)
+        .join(" ")
+        .slice(0, 128),
+      username: user.username,
+      bio: details?.bio?.slice(0, 256),
+      avatarVisible: fileId ? true : null,
+    };
+    const { joined, ...week } = activity;
+    state.groupHistoryLast7Days = week;
+    state.membershipMinutes =
+      joined === null ? null : Math.max(0, Math.floor((now() - joined) / 60));
     state.imageOrder = imageOrder;
     const criteria =
       message.chat.type === "supergroup"
@@ -316,7 +314,7 @@ export async function recommend(
     return answer
       ? {
           ...answer,
-          context: !!activity,
+          context: true,
           avatar: imageOrder.includes("avatar"),
         }
       : null;

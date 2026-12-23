@@ -10,14 +10,7 @@ import {
 import { adaptiveDecision, evaluatePost, enforce } from "./policy.ts";
 import { drizzle } from "drizzle-orm/d1";
 import { and, count, desc, eq, exists, gte, lt, ne, sql } from "drizzle-orm";
-import {
-  branches,
-  budget,
-  consents,
-  deliveries,
-  incidents,
-  posts,
-} from "./schema.ts";
+import { branches, budget, deliveries, incidents, posts } from "./schema.ts";
 import { applySanction } from "./kuroko.ts";
 import { activityFor } from "./activity.ts";
 import { profile } from "./uiharu.ts";
@@ -61,16 +54,10 @@ async function command(env: Env, msg: Message, user: User) {
     });
   }
   const [action, target] = name.split("@");
-  if (action !== "/judgment" && action !== "/privacy") return false;
-  if (action === "/judgment" && !listed(env.ADMIN_IDS, user.id)) return;
+  if (action !== "/judgment") return false;
+  if (!listed(env.ADMIN_IDS, user.id)) return;
   const bot = await telegram<{ username: string }>(env, "getMe", {});
   if (target && target.toLowerCase() !== bot.username.toLowerCase()) return;
-  if (action === "/privacy") {
-    await drizzle(env.DB)
-      .delete(consents)
-      .where(and(eq(consents.chat, msg.chat.id), eq(consents.member, user.id)));
-    return reply(env, msg.chat.id, t.privacy);
-  }
   try {
     await requireAdmin(env, msg.chat.id, user.id);
   } catch (error) {
@@ -213,14 +200,8 @@ export async function patrol(env: Env, msg: Message, revision: number) {
       rules: branches.rules,
       version: branches.version,
       threshold: branches.threshold,
-      consent: consents.member,
-      profile: consents.profile,
     })
     .from(branches)
-    .leftJoin(
-      consents,
-      and(eq(consents.chat, branches.chat), eq(consents.member, sender.id)),
-    )
     .where(and(eq(branches.membership, "active"), eq(branches.chat, chat)))
     .get();
   if (!config) return;
@@ -238,11 +219,7 @@ export async function patrol(env: Env, msg: Message, revision: number) {
   let finding: Pick<Incident, "signal" | "risk"> | null =
     reason && reason !== "link" ? { signal: reason, risk: null } : null;
   const analyze = Boolean(
-    config.ai &&
-    config.consent &&
-    (visual || text) &&
-    !post.protected &&
-    !knownHarmless(msg),
+    config.ai && (visual || text) && !post.protected && !knownHarmless(msg),
   );
   let image: string | undefined;
   if (analyze || finding) {
@@ -292,27 +269,25 @@ export async function patrol(env: Env, msg: Message, revision: number) {
     }
     if (action === "adaptive") {
       if (confirmed && analyze) {
-        const consent = await db
-          .select({ profile: consents.profile })
-          .from(consents)
-          .innerJoin(branches, eq(branches.chat, consents.chat))
+        const active = await db
+          .select({ chat: branches.chat })
+          .from(branches)
           .where(
             and(
-              eq(consents.chat, chat),
-              eq(consents.member, sender.id),
+              eq(branches.chat, chat),
               eq(branches.membership, "active"),
               eq(branches.version, config.version),
               eq(branches.ai, 1),
             ),
           )
           .get();
-        if (consent)
+        if (active)
           recommendation = await recommend(
             env,
             msg,
             text,
             finding,
-            config.profile && consent.profile ? activity : null,
+            activity,
             image,
           );
       }

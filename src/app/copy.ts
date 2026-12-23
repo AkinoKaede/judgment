@@ -81,10 +81,10 @@ const strings = {
   ],
   ai: ["AI Moderation", "AI 辅助审核", "AI 輔助審核", "AI モデレーション"],
   details: [
-    "Includes text, photos, and stickers from members who opt in.",
-    "检查已同意的成员发送的文字、照片和贴纸。",
-    "檢查已同意的成員傳送的文字、相片和貼圖。",
-    "同意したメンバーのテキスト、写真、ステッカーが対象です。",
+    "Checks text, photos, and stickers. AI Decision also considers the sender’s profile and group activity.",
+    "检查群内文字、照片和贴纸。AI 决策还会参考发送者的个人资料和群内活动。",
+    "檢查群組內的文字、相片和貼圖。AI 決策也會參考傳送者的個人資料與群組活動。",
+    "テキスト、写真、ステッカーを確認します。「AI に任せる」では送信者のプロフィールとグループ内の活動も参照します。",
   ],
   mode: ["Protection Mode", "防护模式", "防護模式", "保護モード"],
   enforce: ["Enforce", "自动防护", "自動防護", "自動対応"],
@@ -176,10 +176,10 @@ const strings = {
     "追放すると、このグループでの本人のメッセージがすべて削除されます。管理者が解除するまで再参加できません。",
   ],
   adaptiveInfo: [
-    "AI Decision acts only when confidence meets the threshold below. If AI is unavailable, only clear scams are deleted. AI can ban only for scams, with at least 99% confidence. The member must also have shared their profile and activity, and had a message deleted by an admin in the past 7 days.",
-    "AI 决策仅在置信度达到下方阈值时执行。AI 不可用时，只删除明确的诈骗消息。AI 仅可因诈骗封禁成员，且须达到 99% 置信度；该成员还须已同意提供个人资料和活动，并在近 7 天内有消息被管理员删除。",
-    "AI 決策僅在信心水準達到下方門檻時執行。AI 無法使用時，只刪除明確的詐騙訊息。AI 僅可因詐騙封鎖成員，且須達到 99% 信心水準；該成員還須已同意提供個人資料與活動，並在近 7 天內有訊息被管理員刪除。",
-    "「AI に任せる」は、確信度が下のしきい値以上の場合のみ対応します。AI を利用できないときは、明白な詐欺のみ削除します。AI による追放は詐欺に限られ、99% 以上の確信度が必要です。さらに、メンバーがプロフィールと活動の利用に同意しており、過去 7 日以内にそのメンバーのメッセージを管理者が削除している必要があります。",
+    "AI Decision acts only when confidence meets the threshold below. If AI is unavailable, only clear scams are deleted. AI can ban only for scams, with at least 99% confidence. The member must also have had a message deleted by an admin in the past 7 days.",
+    "AI 决策仅在置信度达到下方阈值时执行。AI 不可用时，只删除明确的诈骗消息。AI 仅可因诈骗封禁成员，且须达到 99% 置信度；该成员还须在近 7 天内有消息被管理员删除。",
+    "AI 決策僅在信心水準達到下方門檻時執行。AI 無法使用時，只刪除明確的詐騙訊息。AI 僅可因詐騙封鎖成員，且須達到 99% 信心水準；該成員還須在近 7 天內有訊息被管理員刪除。",
+    "「AI に任せる」は、確信度が下のしきい値以上の場合のみ対応します。AI を利用できないときは、明白な詐欺のみ削除します。AI による追放は詐欺に限られ、99% 以上の確信度が必要です。さらに、過去 7 日以内にそのメンバーのメッセージを管理者が削除している必要があります。",
   ],
   eject: [
     "Delete & Remove Sender",
@@ -267,18 +267,6 @@ const strings = {
   loading: ["Loading…", "加载中…", "載入中…", "読み込み中…"],
   verifying: ["Verifying…", "验证中…", "驗證中…", "認証中…"],
   verify: ["Verify to Join", "验证入群", "驗證入群", "参加の認証"],
-  consent: [
-    "Cloudflare Workers AI checks your messages, photos, and stickers in this group and suggests actions to admins or the bot. Send /privacy in the group to withdraw.",
-    "Cloudflare Workers AI 会检查你在本群的消息、照片和贴纸，并向管理员或机器人建议处理方式。在群内发送 /privacy 可撤回。",
-    "Cloudflare Workers AI 會檢查你在本群組的訊息、相片和貼圖，並向管理員或機器人建議處理方式。在群組傳送 /privacy 可撤回。",
-    "Cloudflare Workers AI がこのグループでのメッセージ、写真、ステッカーを確認し、管理者またはボットに対応を提案します。グループで /privacy を送信すると撤回できます。",
-  ],
-  profileConsent: [
-    "AI also considers your name, username, bio, visible profile photo, time in this group, and 7 days of message counts and moderation history.",
-    "AI 还会参考你的名称、用户名、简介、可见头像、入群时长，以及本群近 7 天的消息数和审核记录。",
-    "AI 也會參考你的名稱、使用者名稱、簡介、可見的大頭貼、入群時間，以及本群組近 7 天的訊息數與審核紀錄。",
-    "名前、ユーザー名、自己紹介、公開のプロフィール写真、参加期間、過去 7 日間のメッセージ数と対応履歴も AI が参照します。",
-  ],
   queued: [
     "Sent for Review",
     "已转交群管理员审核",
@@ -378,24 +366,6 @@ const strings = {
     "完成快速验证即可加入本群。",
     "完成快速驗證即可加入本群組。",
     "簡単な認証を完了すると、グループに参加できます。",
-  ],
-  consentTitle: [
-    "Allow AI Spam Checks (Optional)",
-    "允许 AI 检查垃圾内容（可选）",
-    "允許 AI 檢查垃圾內容（選填）",
-    "AI によるスパム確認を許可（任意）",
-  ],
-  consentScope: [
-    "Your AI choices apply only if you verify here, not if an admin reviews your request.",
-    "AI 选项仅在你于此处完成验证时生效；交由管理员审核则不会生效。",
-    "AI 選項僅在你於此處完成驗證時生效；交由管理員審核則不會生效。",
-    "AI の設定は、ここで認証した場合にのみ適用されます。管理者に確認を依頼した場合は適用されません。",
-  ],
-  profileTitle: [
-    "Include Profile and Activity (Optional)",
-    "包括个人资料和活动（可选）",
-    "包括個人資料與活動（選填）",
-    "プロフィールと活動も含める（任意）",
   ],
   queuedInfo: [
     "An admin will review your request. You can close this page.",

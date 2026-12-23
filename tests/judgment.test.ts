@@ -408,6 +408,16 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
       assert.equal((await post("telegram", join(first))).status, 200);
       assert.ok(ticket);
       assert.equal((await post("telegram", join(first))).status, 200);
+      const opened = await post("checkpoint", {
+        action: "open",
+        ticket,
+        initData: signed(user, true),
+      });
+      assert.deepEqual(await opened.json(), {
+        status: "ready",
+        title: "Test",
+        sitekey: "test",
+      });
       const check = (id: number, value: string) =>
         post("checkpoint", {
           action: "verify",
@@ -466,7 +476,7 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
     },
   );
   await t.test(
-    "without AI consent only clear fraud is deleted, with exemptions for warnings and admins",
+    "when AI is unavailable only clear fraud is deleted, with exemptions for warnings and admins",
     async () => {
       const { branch } = await snapshot(first);
       assert.equal(branch.rules.scam, "adaptive");
@@ -682,7 +692,7 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
   );
 
   await t.test(
-    "join time, prior message count and per-group privacy survive retries and role changes",
+    "join time and prior message counts stay group-specific across retries and role changes",
     async () => {
       const id = 987;
       const change = (
@@ -736,7 +746,7 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
   );
 
   await t.test(
-    "adaptive decisions require independent evidence, optional profile consent and a verified history for bans",
+    "group AI checks messages first and uses profile and activity for confirmed adaptive decisions",
     async (t) => {
       const { branch } = await snapshot(first);
       const configured = await request(first, {
@@ -748,10 +758,6 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
         threshold: 95,
       });
       assert.equal(configured.status, 200);
-      await db
-        .prepare("INSERT INTO consents(chat,member) VALUES(?,?)")
-        .bind(first, user)
-        .run();
       const methods: string[] = [];
       const files: string[] = [];
       t.mock.method(
@@ -835,14 +841,12 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
         );
       await sample(240);
       assert.equal(inputs.length, 2);
-      assert.ok(!methods.includes("getChat"));
-      assert.ok(!("profile" in inputs[1].state));
-      assert.ok(!("groupHistoryLast7Days" in inputs[1].state));
+      assert.ok(!("profile" in inputs[0].state));
+      assert.ok(!("groupHistoryLast7Days" in inputs[0].state));
+      assert.ok(methods.includes("getChat"));
+      assert.ok("profile" in inputs[1].state);
+      assert.ok("groupHistoryLast7Days" in inputs[1].state);
       assert.ok(methods.includes("restrictChatMember"));
-      await db
-        .prepare("UPDATE consents SET profile=1 WHERE chat=? AND member=?")
-        .bind(first, user)
-        .run();
       choice = "ban";
       probability = 0.92;
       await sample(241);
@@ -944,13 +948,20 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
       assert.ok(incident?.activity?.manualDeletes);
       assert.equal(incident?.sanction, "ban");
       assert.equal(incident?.removal, 1);
-      assert.equal(
-        await db
-          .prepare("SELECT * FROM consents WHERE chat=? AND member=?")
-          .bind(first, user)
-          .first(),
-        null,
-      );
+      const disabled = await request(first, {
+        action: "settings",
+        rules: defaultRules(),
+        ai: false,
+        version: (await snapshot(first)).branch.version,
+        observe: true,
+        threshold: 95,
+      });
+      assert.equal(disabled.status, 200);
+      const checks = inputs.length;
+      methods.length = 0;
+      await sample(248);
+      assert.equal(inputs.length, checks);
+      assert.ok(!methods.includes("getChat"));
     },
   );
   await t.test(

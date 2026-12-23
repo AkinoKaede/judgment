@@ -1,14 +1,13 @@
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { CircleCheck, ShieldCheck, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { api, failure, preview, telegram, ticket } from "./api";
 import { translator, type Label } from "./copy";
 import type { Locale } from "../shared";
 
 type Entry =
   | { status: "approved" | "queued" }
-  | { status: "ready"; title: string; sitekey: string; ai: number };
+  | { status: "ready"; title: string; sitekey: string };
 
 type Action = "open" | "queue" | "verify";
 
@@ -21,14 +20,8 @@ async function request(action: Action, payload?: object): Promise<Entry> {
       status: "ready",
       title: "TypeScript Community",
       sitekey: "",
-      ai: 1,
     };
   return { status: action === "queue" ? "queued" : "approved" };
-}
-
-// Without a consent choice there is nothing to confirm first.
-function startsAutomatically(entry: Entry) {
-  return entry.status === "ready" && !entry.ai && !preview;
 }
 
 async function loadWidget() {
@@ -63,22 +56,14 @@ export function Checkpoint({
   const t = translator(language);
   const [entry, setEntry] = useState<Entry>();
   const [error, setError] = useState<Label>();
-  const [profile, setProfile] = useState(false);
-  const [consent, setConsent] = useState(false);
-  const [running, setRunning] = useState(false);
+  const running = entry?.status === "ready" && !preview && !error;
   const [sending, setSending] = useState(true);
   const lock = useRef(false);
   const container = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     request("open")
-      .then(
-        (next) => {
-          setEntry(next);
-          setRunning(startsAutomatically(next));
-        },
-        (reason: unknown) => setError(failure(reason)),
-      )
+      .then(setEntry, (reason: unknown) => setError(failure(reason)))
       .finally(() => setSending(false));
   }, []);
 
@@ -94,16 +79,9 @@ export function Checkpoint({
     setSending(true);
     setError(undefined);
     try {
-      const next = await request(action, {
-        consent,
-        profile: consent && profile,
-        token,
-      });
-      setEntry(next);
-      setRunning(startsAutomatically(next));
+      setEntry(await request(action, { token }));
     } catch (reason) {
       const label = failure(reason);
-      setRunning(false);
       // The admin route is only offered once the request has loaded.
       setError(label === "expired" || !entry || !manual ? label : "retryHint");
     } finally {
@@ -114,14 +92,12 @@ export function Checkpoint({
   const verify = useEffectEvent((token: string) => void send("verify", token));
 
   useEffect(() => {
-    if (!running || sending || entry?.status !== "ready" || !container.current)
-      return;
+    if (!running || sending || !container.current) return;
     const target = container.current;
     let cancelled = false;
     let id: string | null | undefined;
     const retry = () => {
       if (cancelled || lock.current) return;
-      setRunning(false);
       setError(manual ? "retryHint" : "error");
     };
     void loadWidget()
@@ -176,32 +152,6 @@ export function Checkpoint({
           )}
         </div>
       )}
-      {entry?.status === "ready" && !!entry.ai && (
-        <div className="w-full divide-y rounded-xl bg-background px-4">
-          <Consent
-            title={t("consentTitle")}
-            info={t("consent")}
-            checked={consent}
-            disabled={locked}
-            onChange={(next) => {
-              setConsent(next);
-              if (!next) setProfile(false);
-            }}
-          />
-          {consent && (
-            <Consent
-              title={t("profileTitle")}
-              info={t("profileConsent")}
-              checked={profile}
-              disabled={locked}
-              onChange={setProfile}
-            />
-          )}
-        </div>
-      )}
-      {entry?.status === "ready" && manual && consent && (
-        <p className="text-sm text-muted-foreground">{t("consentScope")}</p>
-      )}
       {error && (
         <p role="alert" className="text-sm text-red-700 dark:text-red-300">
           {t(error)}
@@ -224,7 +174,6 @@ export function Checkpoint({
               setError(undefined);
               if (!entry) void send("open");
               else if (preview) void send("verify");
-              else setRunning(true);
             }}
           >
             {locked && <LoaderCircle className="animate-spin" />}
@@ -245,44 +194,5 @@ export function Checkpoint({
         </div>
       )}
     </section>
-  );
-}
-
-function Consent({
-  title,
-  info,
-  checked,
-  disabled,
-  onChange,
-}: {
-  title: string;
-  info: string;
-  checked: boolean;
-  disabled: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  const id = useId();
-  return (
-    <label className="flex cursor-pointer gap-3 py-4 text-left text-sm">
-      <Checkbox
-        className="size-5.5 rounded-[6px] border-muted-foreground"
-        checked={checked}
-        disabled={disabled}
-        aria-labelledby={`${id}-title`}
-        aria-describedby={`${id}-info`}
-        onCheckedChange={(next) => onChange(next === true)}
-      />
-      <span>
-        <span id={`${id}-title`} className="block font-medium">
-          {title}
-        </span>
-        <span
-          id={`${id}-info`}
-          className="mt-1 block leading-relaxed text-muted-foreground"
-        >
-          {info}
-        </span>
-      </span>
-    </label>
   );
 }

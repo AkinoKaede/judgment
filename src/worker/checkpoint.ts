@@ -10,7 +10,7 @@ import {
 
 import { and, eq, gt, inArray, lt, or, getTableColumns } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import { passes, branches, consents } from "./schema.ts";
+import { passes, branches } from "./schema.ts";
 
 export async function startCheck(env: Env, join: Join, update: number) {
   const chat = join.chat.id;
@@ -115,15 +115,12 @@ export async function checkpoint(
   ticket: string,
   action: string,
   token: string,
-  consent: boolean,
-  profile: boolean,
 ) {
   const db = drizzle(env.DB);
   const pass = await db
     .select({
       ...getTableColumns(passes),
       title: branches.title,
-      ai: branches.ai,
       inviter: branches.inviter,
     })
     .from(passes)
@@ -152,7 +149,6 @@ export async function checkpoint(
       status: "ready",
       title: pass.title,
       sitekey: env.TURNSTILE_SITE_KEY,
-      ai: pass.ai,
     };
   const queue = action === "queue" && !!pass.query_id;
   if (!queue) await verify(env, pass, token);
@@ -189,26 +185,6 @@ export async function checkpoint(
     throw error;
   }
   const status = queue ? "queued" : "approved";
-  const save = pass.ai && consent && !queue;
-  const scope = { profile: Number(profile), granted: now() };
-  await db.batch([
-    db.update(passes).set({ status }).where(owned),
-    save
-      ? db
-          .insert(consents)
-          .values({ chat: pass.chat, member: pass.applicant, ...scope })
-          .onConflictDoUpdate({
-            target: [consents.chat, consents.member],
-            set: scope,
-          })
-      : db
-          .delete(consents)
-          .where(
-            and(
-              eq(consents.chat, pass.chat),
-              eq(consents.member, pass.applicant),
-            ),
-          ),
-  ]);
+  await db.update(passes).set({ status }).where(owned);
   return { status };
 }

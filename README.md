@@ -4,7 +4,7 @@ A Telegram bot for join verification and group moderation, with a Mini App for a
 
 - Verifies new members before they join
 - Handles scams, promotions, repeated promotions and invite links with a rule for each
-- Checks text, photos and stickers with AI, only for members who opt in
+- Checks text, photos and stickers when the group has AI moderation enabled
 
 ## Local Preview
 
@@ -52,13 +52,13 @@ Open the local address in a browser to see a sample group, or add `/?ticket=test
 
 **Enforce** applies your rules to new messages. **Observe** only records what would have happened. Each rule can log a message, send it to review or delete it. Supergroups can also mute, remove or ban the sender.
 
-Rules default to **AI Decision**, which acts only when AI confidence meets your threshold (95% by default). Without an AI result, it deletes only clear scams. AI can ban only for scams, with at least 99% confidence, the member's consent to profile use, and a message from them deleted by an admin in the past 7 days.
+Rules default to **AI Decision**, which acts only when AI confidence meets your threshold (95% by default). Without an AI result, it deletes only clear scams. AI can ban a member for a scam only if confidence reaches at least 99% and an admin has deleted one of that member’s messages in the past 7 days.
 
 AI use is capped at an estimated 9,500 Neurons per day across all groups.
 
 ## Privacy
 
-AI checks are off for each member until they opt in during verification. Using their profile and group activity needs a second opt-in. Members can withdraw both by sending `/privacy` in the group. Moderation records are deleted after about 7 days.
+Admins control AI moderation for the group. When enabled, Cloudflare Workers AI checks messages, photos and stickers. If a message meets the confidence threshold for AI Decision, the model also considers the sender’s name, username, bio, visible profile photo, time in the group and 7 days of message counts and moderation history. Moderation records are deleted after about 7 days.
 
 ## Development
 

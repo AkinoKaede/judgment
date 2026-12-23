@@ -36,6 +36,13 @@
       "when": 1797968630859,
       "tag": "0004_flexible_threshold",
       "breakpoints": false
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797995714752,
+      "tag": "0005_remove_member_consents",
+      "breakpoints": false
     }
   ]
 }

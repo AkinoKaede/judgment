@@ -28,10 +28,7 @@ for (const [locale, t] of Object.entries(botCopy)) {
   if (locale === "zh-TW" || locale === "en-GB") continue;
   await call("setMyCommands", {
     language_code: locale === "en-US" ? "" : locale.slice(0, 2),
-    commands: [
-      { command: "judgment", description: t.start },
-      { command: "privacy", description: t.leave },
-    ],
+    commands: [{ command: "judgment", description: t.start }],
   });
 }
 await call("setWebhook", {

@@ -1,6 +1,6 @@
 import { and, eq, exists, ne } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import { branches, incidents, consents } from "./schema.ts";
+import { branches, incidents } from "./schema.ts";
 import {
   actions,
   categories,
@@ -148,11 +148,6 @@ export async function applySanction(
       only_if_banned: false,
     });
   }
-  await db.batch([
-    db.update(incidents).set({ removal: 1 }).where(record),
-    db
-      .delete(consents)
-      .where(and(eq(consents.chat, chat), eq(consents.member, user))),
-  ]);
+  await db.update(incidents).set({ removal: 1 }).where(record);
   return true;
 }

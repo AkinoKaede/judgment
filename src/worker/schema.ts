@@ -56,17 +56,6 @@ export const passes = sqliteTable(
   ],
 );
 
-export const consents = sqliteTable(
-  "consents",
-  {
-    chat: integer().notNull(),
-    member: integer().notNull(),
-    profile: integer().notNull().default(0),
-    granted: integer().notNull().default(0),
-  },
-  (t) => [primaryKey({ columns: [t.chat, t.member] })],
-);
-
 export const memberships = sqliteTable(
   "memberships",
   {
