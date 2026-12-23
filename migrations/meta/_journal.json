@@ -1,0 +1,41 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1797966783347,
+      "tag": "0000_judgment",
+      "breakpoints": false
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797966947557,
+      "tag": "0001_observation",
+      "breakpoints": false
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797967059432,
+      "tag": "0002_policy",
+      "breakpoints": false
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797967991178,
+      "tag": "0003_adaptive",
+      "breakpoints": false
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797968630859,
+      "tag": "0004_flexible_threshold",
+      "breakpoints": false
+    }
+  ]
+}
