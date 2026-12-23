@@ -25,6 +25,8 @@ import {
   type Update,
 } from "./telegram.ts";
 
+export { Conversation } from "./conversation.ts";
+
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 // Earlier Mini Apps sent a member action alongside the message decision.
@@ -64,7 +66,12 @@ function deskAction(action: string, sanction: unknown) {
   }
 }
 
-async function submit(request: Request, env: Env, path: string) {
+async function submit(
+  request: Request,
+  env: Env,
+  path: string,
+  ctx: ExecutionContext,
+) {
   if (!env.BOT_TOKEN || !env.PUBLIC_ORIGIN) throw new Failure(503);
   if (path === "/api/telegram") {
     const header = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
@@ -102,7 +109,8 @@ async function submit(request: Request, env: Env, path: string) {
     try {
       if (update.chat_join_request)
         await startCheck(env, update.chat_join_request, update.update_id);
-      else if (msg) await patrol(env, msg, update.update_id);
+      else if (msg)
+        await patrol(env, msg, update.update_id, ctx.exports.Conversation);
     } catch (error) {
       // A stale Telegram request or lost permission cannot be repaired by webhook retries.
       if (!(error instanceof Failure && [403, 409].includes(error.status)))
@@ -165,11 +173,11 @@ async function submit(request: Request, env: Env, path: string) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (request.method !== "POST") return new Response(null, { status: 405 });
     try {
       return Response.json(
-        await submit(request, env, new URL(request.url).pathname),
+        await submit(request, env, new URL(request.url).pathname, ctx),
         {
           headers: { "Cache-Control": "no-store" },
         },

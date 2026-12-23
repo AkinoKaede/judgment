@@ -1,6 +1,6 @@
 # Judgment
 
-Judgment verifies Telegram join requests with Turnstile and moderates group messages. Admins review flagged posts and set rules in a Telegram Mini App. The bot runs on Cloudflare Workers with D1 and Workers AI.
+Judgment verifies Telegram join requests with Turnstile and moderates group messages. Admins review flagged posts and set rules in a Telegram Mini App. The bot runs on Cloudflare Workers with D1, SQLite-backed Durable Objects and Workers AI.
 
 ## Local Preview
 
@@ -66,6 +66,10 @@ New groups start in **Enforce** with **AI Moderation** on. Scams, promotions, re
 ## AI and Privacy
 
 Workers AI checks eligible text, photos and stickers, using thumbnails for animated and video stickers. Both AI checks can use the sender’s display name, group title, description, topic name and a same-group reply excerpt. Judgment prefers the selected quote and uses the excerpt only for the current check. Descriptions and excerpts are limited to 256 characters each.
+
+With AI Moderation enabled, a Durable Object caches up to 64 text excerpts per group and topic, including short messages that skip AI checks. Each entry contains up to 96 characters, a scoped author identifier, message and update IDs, and a timestamp. Entries expire three minutes after posting. A storage alarm removes expired entries even when the conversation stops. Commands, protected posts, suspected local scams and messages matching credential keywords are excluded.
+
+For short posts (up to 120 characters), links and contact requests, both AI checks can use the last eight relevant turns and up to three earlier messages by the current sender. The model receives temporary speaker labels with the excerpts. Settings changes start a fresh window. If the cache is unavailable, moderation continues with the current post and existing discussion details.
 
 Judgment stores the group title and description in D1 and clears them when the bot leaves. The first eligible AI check after 10 minutes refreshes the group information. If Telegram is unavailable, Judgment uses the last known details and can retry after 30 seconds.
 

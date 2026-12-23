@@ -1,9 +1,13 @@
-import { bindings, defineConfig, triggers } from "cf/config";
+import { bindings, defineConfig, exports, triggers } from "cf/config";
+import * as entrypoint from "./src/worker/index.ts" with { type: "cf-worker" };
 
 export default defineConfig(({ mode }) => ({
   worker: {
     name: "judgment",
-    entrypoint: "./src/worker/index.ts",
+    entrypoint,
+    exports: {
+      Conversation: exports.durableObject({ storage: "sqlite" }),
+    },
     compatibilityDate: "2026-12-17",
     env: {
       DB: bindings.d1({

@@ -9,12 +9,19 @@ import {
   type Incident,
   type Rules,
 } from "../shared.ts";
-import { adaptiveDecision, evaluatePost, needsShortCheck } from "./policy.ts";
+import {
+  adaptiveDecision,
+  conversationExcerpt,
+  evaluatePost,
+  needsConversation,
+  needsShortCheck,
+} from "./policy.ts";
 import { drizzle } from "drizzle-orm/d1";
 import { and, count, desc, eq, exists, gte, lt, ne, sql } from "drizzle-orm";
 import { branches, budget, deliveries, incidents, posts } from "./schema.ts";
 import { applySanction, deleteAll } from "./kuroko.ts";
 import { activityFor } from "./activity.ts";
+import type { Conversation, Excerpt } from "./conversation.ts";
 import { profile } from "./uiharu.ts";
 import {
   assess,
@@ -196,7 +203,45 @@ async function groupDetails(
   return details;
 }
 
-export async function patrol(env: Env, msg: Message, revision: number) {
+async function recentMessages(
+  conversations: DurableObjectNamespace<Conversation>,
+  msg: Message,
+  version: number,
+  revision: number,
+  text: string,
+  includeContext: boolean,
+) {
+  if (!msg.from || (!text && !msg.edit_date)) return [];
+  const scope = `${msg.chat.id}:${msg.message_thread_id ?? 0}:${version}`;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const author = conversations
+      .idFromName(`${scope}:${msg.from.id}`)
+      .toString();
+    const topic = conversations.getByName(scope);
+    const history = topic.record(
+      { message: msg.message_id, revision, date: msg.date, author, text },
+      includeContext && !!text,
+      msg.reply_to_message?.message_id,
+    );
+    const timeout = new Promise<Excerpt[]>((resolve) => {
+      timer = setTimeout(() => resolve([]), 1200);
+    });
+    return await Promise.race([history, timeout]);
+  } catch {
+    console.warn({ event: "conversation_unavailable" });
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function patrol(
+  env: Env,
+  msg: Message,
+  revision: number,
+  conversations?: DurableObjectNamespace<Conversation>,
+) {
   const sender = msg.from;
   if (
     !sender ||
@@ -268,14 +313,13 @@ export async function patrol(env: Env, msg: Message, revision: number) {
       if (cleared) return;
     }
   }
-  if (
+  const skipCheck =
     !msg.edit_date &&
     !visual &&
     !hint &&
     text.length < 8 &&
-    !needsShortCheck(text)
-  )
-    return;
+    !needsShortCheck(text);
+  if (skipCheck && (!text || !env.AI || !conversations)) return;
   const config = await db
     .select({
       title: branches.title,
@@ -291,6 +335,18 @@ export async function patrol(env: Env, msg: Message, revision: number) {
     .where(and(eq(branches.membership, "active"), eq(branches.chat, chat)))
     .get();
   if (!config) return;
+  // Short turns may answer an earlier question even when they skip AI.
+  let recent: Excerpt[] | undefined;
+  if (config.ai && env.AI && conversations)
+    recent = await recentMessages(
+      conversations,
+      msg,
+      config.version,
+      revision,
+      conversationExcerpt(text, post),
+      !skipCheck && needsConversation(text),
+    );
+  if (skipCheck) return;
   // Members often resend a sticker, so only photos and text count as repeats.
   const hits =
     photo || hint || text.length >= 35
@@ -327,7 +383,7 @@ export async function patrol(env: Env, msg: Message, revision: number) {
         groupDetails(env, msg.chat, config).catch(() => config),
       ]);
       image = media;
-      discussion = discussionFor(msg, group);
+      discussion = discussionFor(msg, group, recent);
       const intent = await assess(env, msg, text, image, discussion);
       if (intent === "scam" || intent === "solicitation") {
         signal = intent;

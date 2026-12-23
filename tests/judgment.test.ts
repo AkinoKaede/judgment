@@ -12,6 +12,7 @@ import {
   parseDecision,
 } from "../src/worker/tree-diagram.ts";
 import { extract, localSignal, patrol } from "../src/worker/branch.ts";
+import type { Conversation } from "../src/worker/conversation.ts";
 
 test("Regional locales, risk bounds and classification uncertainty", () => {
   assert.deepEqual(
@@ -248,6 +249,9 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
       scriptPath: ".cloudflare/output/v1/workers/default/bundle/index.js",
       compatibilityDate: "2026-12-17",
       d1Databases: ["DB"],
+      durableObjects: {
+        ROOMS: { className: "Conversation", useSQLite: true },
+      },
       bindings: {
         ADMIN_IDS: String(admin),
         PUBLIC_ORIGIN: origin,
@@ -342,6 +346,49 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
     );
   }
   const now = Math.floor(Date.now() / 1000);
+  const conversations = (await mf.getDurableObjectNamespace(
+    "ROOMS",
+  )) as unknown as DurableObjectNamespace<Conversation>;
+  await t.test(
+    "Conversation windows handle concurrent messages, edits, retries and late deliveries",
+    async () => {
+      const room = conversations.getByName("window");
+      const entry = (message: number, author = "a") => ({
+        message,
+        author,
+        date: now,
+        revision: message,
+        text: String(message),
+      });
+      await room.record({ ...entry(1), date: now - 181 }, false);
+      assert.deepEqual(await room.record(entry(2), true), []);
+      await Promise.all(
+        Array.from({ length: 12 }, (_, i) => {
+          const id = i + 3;
+          return room.record(entry(id, id < 6 ? "a" : "b"), false);
+        }),
+      );
+      await room.record(
+        { ...entry(13, "b"), revision: 15, text: "edited" },
+        false,
+      );
+      await room.record(entry(13, "b"), false);
+      await room.record({ ...entry(14, "b"), revision: 16, text: "" }, false);
+      await room.record(entry(14, "b"), false);
+      await room.record(entry(19), false);
+      const expected = [
+        ...["3", "4", "5"].map((text) => ({ speaker: "sender", text })),
+        ...["6", "7", "8", "9", "10", "11", "12", "edited"].map((text) => ({
+          speaker: "member1",
+          text,
+        })),
+      ];
+      assert.deepEqual(await room.record(entry(17), true), expected);
+      assert.deepEqual(await room.record(entry(17), true), expected);
+      const reply = await room.record(entry(18), true, 13);
+      assert.ok(!reply.some(({ text }) => text === "edited"));
+    },
+  );
   const storedGroup = () =>
     db
       .prepare(
@@ -1397,6 +1444,51 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
         const profile = inputs[before + 1].state.profile as { bio?: string };
         assert.equal(profile.bio, text === "看我简介" ? "example" : undefined);
       }
+      const turn = (
+        id: number,
+        sender: number,
+        text: string,
+        thread = 11,
+        chat = first,
+      ) =>
+        patrol(
+          env,
+          {
+            ...event(chat, id, sender, text).message,
+            message_thread_id: thread,
+          },
+          id,
+          conversations,
+        );
+      const beforeTurns: number = inputs.length;
+      await turn(1020, 5001, "求推荐服务器");
+      await turn(1021, 5002, "预算多少");
+      await turn(1022, 5001, "五十以内");
+      await turn(1023, 5003, "话题外", 12);
+      await turn(1024, 5003, "另一个群", 11, second);
+      assert.equal(inputs.length, beforeTurns, "short turns skip AI");
+      await turn(1025, 5003, "验证码发给我");
+      await turn(1026, 5002, "我有个不错的，私聊发你链接");
+      for (const { state } of inputs.slice(-2)) {
+        assert.equal(state.post, "我有个不错的,私聊发你链接");
+        assert.deepEqual((state.discussion as { recent: unknown }).recent, [
+          { speaker: "member1", text: "求推荐服务器" },
+          { speaker: "sender", text: "预算多少" },
+          { speaker: "member1", text: "五十以内" },
+        ]);
+      }
+      await turn(1027, 5002, "a".repeat(150));
+      assert.ok(!("recent" in (inputs.at(-1)!.state.discussion as object)));
+      await turn(1028, 5002, "b".repeat(150) + " https://site.test");
+      assert.deepEqual(
+        (inputs.at(-1)!.state.discussion as { recent: unknown[] }).recent.at(
+          -1,
+        ),
+        {
+          speaker: "sender",
+          text: "a".repeat(96),
+        },
+      );
       const disabled = await request(first, {
         action: "settings",
         rules: defaultRules(),
@@ -1406,6 +1498,9 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
       });
       assert.equal(disabled.status, 200);
       const checks = inputs.length;
+      const rooms = await mf.listDurableObjectIds("Conversation");
+      await turn(1029, 5001, "AI off", 13);
+      assert.deepEqual(await mf.listDurableObjectIds("Conversation"), rooms);
       methods.length = 0;
       await sample(248);
       assert.equal(inputs.length, checks);

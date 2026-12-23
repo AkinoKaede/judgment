@@ -21,6 +21,26 @@ export function mentionsProfile(text: string) {
   );
 }
 
+export function conversationExcerpt(
+  text: string,
+  post: ReturnType<typeof evaluatePost>,
+) {
+  if (
+    post.protected ||
+    post.highRisk ||
+    secret.test(text) ||
+    text.startsWith("/")
+  )
+    return "";
+  return text.slice(0, 96);
+}
+
+export function needsConversation(text: string) {
+  return (
+    text.length <= 120 || contact.test(text) || /私我|www\.|\bdm\b/iu.test(text)
+  );
+}
+
 // Short redirects and credential requests still need context. Matching here
 // only routes a post to the usual checks, without assigning a violation.
 export function needsShortCheck(text: string) {
