@@ -127,10 +127,10 @@ export interface Desk {
 export const dailyLimit = 9500;
 const english = {
   welcome: "Run /judgment in your group to open moderation settings.",
-  check: "Verify your request to join",
+  check: "Verify Your Request to Join",
   verify: "Verify",
   desk: "Manage Group",
-  start: "Open moderation settings",
+  start: "Open Moderation Settings",
 };
 export const botCopy = {
   "en-US": english,

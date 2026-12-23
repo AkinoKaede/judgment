@@ -25,7 +25,7 @@ const strings = {
     "管理者が許可したメッセージ",
   ],
   cancel: ["Cancel", "取消", "取消", "キャンセル"],
-  saved: ["Settings saved", "设置已保存", "設定已儲存", "設定を保存しました"],
+  saved: ["Settings Saved", "设置已保存", "設定已儲存", "設定を保存しました"],
   retryHint: [
     "Verification didn’t finish. Try again or ask an admin to review your request.",
     "验证未完成。请重试，或交由管理员审核。",
@@ -61,19 +61,19 @@ const strings = {
   uncertain: ["Unclear Intent", "意图不明", "意圖不明", "意図が不明"],
   image: ["Image", "图片", "圖片", "画像"],
   empty: [
-    "No messages to review",
+    "No Messages to Review",
     "没有待审核的消息",
     "沒有待審核的訊息",
     "確認待ちのメッセージはありません",
   ],
   noHistory: [
-    "No activity in the past 7 days",
+    "No Activity in the Past 7 Days",
     "最近 7 天没有记录",
     "最近 7 天沒有紀錄",
     "過去 7 日間の履歴はありません",
   ],
   recent: [
-    "Latest 30 from the past 7 days",
+    "Latest 30 From the Past 7 Days",
     "最近 7 天内的最新 30 条",
     "最近 7 天內的最新 30 筆",
     "過去 7 日間の最新 30 件",
@@ -132,12 +132,12 @@ const strings = {
     "全件削除して永久追放",
   ],
   banned: [
-    "Member banned",
+    "Member Banned",
     "成员已封禁",
     "成員已封鎖",
     "メンバーを追放しました",
   ],
-  muted: ["Muted until", "禁言至", "禁言至", "ミュート終了："],
+  muted: ["Muted Until", "禁言至", "禁言至", "ミュート終了："],
   wouldMute1h: [
     "Would Mute for 1 Hour",
     "预计禁言 1 小时",
@@ -225,7 +225,7 @@ const strings = {
   ],
   save: ["Save", "保存", "儲存", "保存"],
   removed: [
-    "Member removed",
+    "Member Removed",
     "成员已移出",
     "成員已移除",
     "メンバーを除外しました",
@@ -308,9 +308,9 @@ const strings = {
     "刪除所有訊息",
     "メッセージをすべて削除",
   ],
-  purged: ["Messages cleared", "已批量删除", "已批次刪除", "一括削除済み"],
+  purged: ["Messages Cleared", "已批量删除", "已批次刪除", "一括削除済み"],
   emptyPurge: [
-    "No recent messages to delete.",
+    "No Recent Messages to Delete",
     "没有可删除的近期消息。",
     "沒有可刪除的近期訊息。",
     "削除できる最近の投稿はありません。",
@@ -370,7 +370,7 @@ const strings = {
     "対応するには、設定で「自動対応」に切り替えてください。",
   ],
   aiSwitch: [
-    "Check Messages with AI",
+    "Check Messages With AI",
     "使用 AI 检查消息",
     "使用 AI 檢查訊息",
     "AI でメッセージを確認",
