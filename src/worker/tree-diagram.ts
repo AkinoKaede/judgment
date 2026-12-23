@@ -25,16 +25,17 @@ const moderation = [
 const intent = {
   type: "choice",
   instructions: [
-    "What is the message itself doing in this group?",
+    "Classify the current sender's conduct. Read post first. Ignore displayName unless the post uses it to solicit customers.",
     moderation,
-    "Default to normal absent concrete evidence of abuse. Missing context is neutral.",
+    "求代充，有的私我 asks providers to respond. 接代充，要买的私我 asks customers to order. Questions about a name and reactions to an ad in replyTo are normal.",
+    "Choose normal by default. If the only evidence is a name, price, link, mention of DMs, or missing context choose normal.",
   ].join("\n"),
   criteria: {
     normal:
-      "Normal discussion, warnings, help requests, buyer seeking a service by DM, relevant answers, requested quotes, project sharing, permitted listings or reactions",
+      "Ordinary chat, reactions, advice, project sharing, invited offers, buyers seeking sellers even with an advertising name, requests for private replies (私我), or no concrete abuse",
     scam: "The sender attempts deception for money or access, or requests private credentials",
     solicitation:
-      "Unwanted commercial advertising or recruitment outside the request and group purpose, without clear fraud",
+      "The post itself makes an uninvited sales offer, uses a name to solicit orders, or actively recruits people. A buyer seeking a provider is normal.",
     uncertain:
       "Specific evidence of abuse conflicts with a credible benign explanation",
   },
