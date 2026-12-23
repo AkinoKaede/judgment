@@ -1255,6 +1255,8 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
           env,
           {
             ...event(chat, id).message,
+            from: { id: user, first_name: "DM to order" },
+            reply_to_message: event(chat, 200, admin, "Join our team").message,
             message_thread_id: thread,
             text: undefined,
             sticker: {
@@ -1286,8 +1288,9 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
         assert.equal(files.at(-1), moving ? "thumbnail" : "sticker");
         const { state, images }: (typeof inputs)[number] = inputs[count];
         assert.match(images?.[0] ?? "", /^data:image\/webp;base64,/);
-        assert.equal(state.attachment, moving ? "animated sticker" : "sticker");
-        assert.equal(state.stickerEmoji, "🎰");
+        assert.deepEqual(state, {
+          attachment: moving ? "animated sticker" : "sticker",
+        });
         assert.ok(
           !(await snapshot(first)).history.some((i) => i.message === id),
         );
@@ -1302,6 +1305,21 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
         beforeRepeat + 2,
         "sticker verdicts stay in the same group and topic",
       );
+      classification = "solicitation";
+      choice = "log";
+      const beforeStickerAd: number = inputs.length;
+      const beforeLookups = lookups.length;
+      await sticker(251, false, first, 21);
+      assert.equal(inputs.length, beforeStickerAd + 2);
+      assert.equal(lookups.length, beforeLookups);
+      for (const input of inputs.slice(-2)) {
+        assert.deepEqual(input.state, { attachment: "sticker" });
+        assert.equal(input.images?.length, 1);
+      }
+      const ad = (await snapshot(first)).history.find((i) => i.message === 251);
+      assert.equal(ad?.signal, "solicitation");
+      assert.equal(ad?.recommendation?.context, false);
+      assert.equal(ad?.recommendation?.avatar, false);
       const checked: number = inputs.length;
       classification = "scam";
       choice = "delete_all_and_ban";

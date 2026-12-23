@@ -26,6 +26,7 @@ import { profile } from "./uiharu.ts";
 import {
   assess,
   discussionFor,
+  isStandaloneSticker,
   knownHarmless,
   picture,
   recommend,
@@ -380,10 +381,12 @@ export async function patrol(
     if (analyze) {
       const [media, group] = await Promise.all([
         picture(env, msg).catch(() => undefined),
-        groupDetails(env, msg.chat, config).catch(() => config),
+        isStandaloneSticker(msg, text)
+          ? undefined
+          : groupDetails(env, msg.chat, config).catch(() => config),
       ]);
       image = media;
-      discussion = discussionFor(msg, group, recent);
+      if (group) discussion = discussionFor(msg, group, recent);
       const intent = await assess(env, msg, text, image, discussion);
       if (intent === "scam" || intent === "solicitation") {
         signal = intent;
