@@ -65,7 +65,7 @@ New groups start in **Enforce** with **AI Moderation** on. Scams, promotions, re
 
 ## AI and Privacy
 
-Workers AI checks eligible text, photos and stickers. For standalone stickers, both checks use only the sticker image and its type, with a thumbnail for animated and video stickers. Each Worker instance caches up to 1,000 harmless sticker IDs scoped to the group and topic, including stickers sent as replies.
+Clef 2 on Workers AI checks eligible text, photos and stickers. For standalone stickers, both checks use only the sticker image and its type, with a thumbnail for animated and video stickers. Each Worker instance caches up to 1,000 harmless sticker IDs scoped to the group and topic, including stickers sent as replies.
 
 For other messages, both AI checks can use the sender’s display name, group title, description, topic name and a same-group reply excerpt. Judgment prefers the selected quote and uses the excerpt only for the current check. Descriptions and excerpts are limited to 256 characters each.
 

@@ -1132,7 +1132,7 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
       );
       let choice = "delete_and_mute_1h";
       let classification = "scam";
-      const models: string[] = [];
+      const models = new Set<string>();
       const inputs: { state: Record<string, unknown>; images?: string[] }[] =
         [];
       const env = {
@@ -1143,10 +1143,12 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
           run: async (
             model: string,
             input: (typeof inputs)[number] & {
+              model: string;
               questions: Record<string, unknown>;
             },
           ) => {
-            models.push(model);
+            models.add(model);
+            assert.equal(input.model, "clef-2");
             inputs.push(input);
             const intent = !!input.questions.intent;
             const option = intent ? classification : choice;
@@ -1332,7 +1334,7 @@ test("Worker routes with real local D1, signed Mini App sessions and mock upstre
       assert.ok(!methods.includes("deleteMessage"));
       assert.ok(!methods.includes("unbanChatMember"));
       assert.equal(inputs.length, checked + 2);
-      assert.deepEqual([...new Set(models)], ["@cf/cloudflare/clef-flash"]);
+      assert.deepEqual([...models], ["@cf/cloudflare/clef-2"]);
       assert.equal(methods.filter((m) => m === "banChatMember").length, 1);
       const incident = (await snapshot(first)).history.find(
         (i) => i.message === 243,
